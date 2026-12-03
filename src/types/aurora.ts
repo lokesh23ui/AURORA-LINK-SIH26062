@@ -92,10 +92,108 @@ export type CargoStatus =
   | "Ready for Dispatch"
   | "Dispatched"
   | "In Transit"
+  | "At Transit Hub"
+  | "Customs / Inspection"
+  | "Arrived at Destination"
   | "Arrived at Station"
   | "Received"
+  | "Delayed"
   | "Damaged"
-  | "Missing";
+  | "Missing"
+  | "Returned";
+
+export type CargoCondition =
+  | "Good"
+  | "Under Inspection"
+  | "Damaged"
+  | "Severely Damaged"
+  | "Wet / Moisture Detected"
+  | "Temperature Excursion"
+  | "Packaging Compromised"
+  | "Missing Components"
+  | "Unknown";
+
+export interface CargoTrackingEvent {
+  id: number;
+  cargo_id?: number;
+  event_name: string;
+  status_after: string;
+  condition_after: string;
+  location_name: string;
+  facility_name: string;
+  latitude: number | null;
+  longitude: number | null;
+  is_simulated_location: boolean;
+  updated_by?: string;
+  updated_by_role?: string;
+  notes: string;
+  is_public: boolean;
+  evidence_urls_json?: string[];
+  event_timestamp: string;
+}
+
+export interface CargoDamageReport {
+  id: number;
+  report_code: string;
+  cargo_id: number;
+  damage_category: string;
+  severity: "Critical" | "High" | "Medium" | "Low";
+  description: string;
+  reported_location: string;
+  reported_at: string;
+  reported_by?: string;
+  reported_by_role?: string;
+  previous_condition: string;
+  inspection_notes?: string;
+  resolution_status: "Open" | "Under Inspection" | "Resolved";
+  resolved_by?: string | null;
+  resolved_at?: string | null;
+  resolution_notes?: string;
+}
+
+export interface CargoEvidenceItem {
+  id: number;
+  cargo_id: number;
+  damage_report_id: number | null;
+  tracking_event_id: number | null;
+  file_name: string;
+  mime_type: string;
+  data_url: string;
+  caption: string;
+  uploaded_by: string;
+  uploaded_at: string;
+}
+
+export interface CargoException {
+  id: number;
+  exception_code: string;
+  cargo_id: number;
+  damage_report_id: number | null;
+  exception_type: string;
+  severity: string;
+  title: string;
+  description: string;
+  location_name: string;
+  status: "Open" | "Acknowledged" | "Resolved";
+  created_by?: string;
+  resolved_by?: string | null;
+  resolved_at?: string | null;
+  created_at: string;
+}
+
+export interface ShipmentCheckpoint {
+  id: number;
+  shipment_id: number;
+  sequence_order: number;
+  checkpoint_name: string;
+  facility_name: string;
+  latitude: number | null;
+  longitude: number | null;
+  status: "Completed" | "Current" | "Pending";
+  arrived_at: string | null;
+  departed_at: string | null;
+  notes: string;
+}
 
 export interface CargoHistoryEntry {
   timestamp: string;
@@ -108,23 +206,38 @@ export interface CargoHistoryEntry {
 export interface CargoItem {
   id: number;
   cargo_code: string;
+  tracking_token?: string;
   title: string;
   category: string;
   expedition_id: number | null;
   expedition_code?: string;
   origin_station_id: number | null;
   origin_name?: string;
+  origin_lat?: number | null;
+  origin_lng?: number | null;
   destination_station_id: number | null;
   destination_name?: string;
+  destination_lat?: number | null;
+  destination_lng?: number | null;
   shipment_id: number | null;
   shipment_code?: string;
   weight_kg: number;
   volume_m3: number;
   priority: "Critical" | "High" | "Standard" | "Low";
   status: CargoStatus;
+  condition: CargoCondition;
+  current_location: string;
+  current_facility: string;
+  last_known_location: string;
+  next_destination: string;
+  expected_arrival_date: string | null;
+  last_scanned_at: string | null;
+  last_scanned_by?: string | null;
+  is_fragile: boolean;
+  product_image_url?: string | null;
   temperature_req: string;
   hazmat_class: string;
-  registered_by: string;
+  registered_by?: string;
   dispatched_at: string | null;
   arrived_at: string | null;
   received_at: string | null;
@@ -310,7 +423,17 @@ export interface AuditLogEntry {
 
 export interface SyncQueueMutation {
   clientMutationId: string;
-  entityType: "cargo" | "inventory" | "resupply" | "movement" | "incident" | "asset" | "expedition" | "shipment";
+  entityType:
+    | "cargo"
+    | "cargo_checkpoint"
+    | "cargo_damage"
+    | "inventory"
+    | "resupply"
+    | "movement"
+    | "incident"
+    | "asset"
+    | "expedition"
+    | "shipment";
   entityId?: number | string;
   operation: "CREATE" | "UPDATE";
   baseVersion?: number;

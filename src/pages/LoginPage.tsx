@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Compass, KeyRound, Lock, ShieldCheck, User } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 
@@ -16,6 +16,7 @@ const DEMO_ACCOUNTS = [
 export function LoginPage() {
   const { login } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -27,7 +28,8 @@ export function LoginPage() {
     setSubmitting(true);
     try {
       await login(identifier, password);
-      navigate("/");
+      const redirect = searchParams.get("redirect");
+      navigate(redirect && redirect.startsWith("/") ? redirect : "/");
     } catch (err: any) {
       setError(err?.message || "Authentication failed");
     } finally {

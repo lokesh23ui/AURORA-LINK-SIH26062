@@ -22,6 +22,13 @@ import {
   handleResupply,
   handleShipments,
 } from "./_lib/routes_ops";
+import {
+  handleAuthTrack,
+  handleCargoCheckpoint,
+  handlePublicTrack,
+  handleReportDamage,
+  handleResolveDamage,
+} from "./_lib/routes_cargo_track";
 import { handleSyncBatch } from "./_lib/sync";
 
 export default async (req: Request, context: Context): Promise<Response> => {
@@ -45,6 +52,10 @@ export default async (req: Request, context: Context): Promise<Response> => {
 
     if (path === "/auth/login" && req.method === "POST") {
       return await handleAuthLogin(req, ip || undefined);
+    }
+
+    if (segments[0] === "public" && segments[1] === "track" && segments[2] && req.method === "GET") {
+      return await handlePublicTrack(decodeURIComponent(segments[2]));
     }
 
     // Authenticated endpoints
@@ -78,7 +89,10 @@ export default async (req: Request, context: Context): Promise<Response> => {
 
     if (path === "/notifications" && req.method === "GET") {
       const db = getDb();
-      const notifications = await db.sql`SELECT * FROM notifications ORDER BY created_at DESC LIMIT 40`;
+      const notifications =
+        user.role === "super_admin"
+          ? await db.sql`SELECT * FROM notifications ORDER BY created_at DESC LIMIT 40`
+          : await db.sql`SELECT * FROM notifications WHERE target_role IS NULL OR target_role = ${user.role} ORDER BY created_at DESC LIMIT 40`;
       return jsonOk({ notifications });
     }
 
@@ -109,6 +123,19 @@ export default async (req: Request, context: Context): Promise<Response> => {
     }
 
     if (segments[0] === "cargo") {
+      if (segments[1] === "track" && segments[2] && req.method === "GET") {
+        const recordScan = url.searchParams.get("recordScan") === "1";
+        return await handleAuthTrack(decodeURIComponent(segments[2]), user, recordScan);
+      }
+      if (segments[1] && segments[2] === "checkpoint" && req.method === "POST") {
+        return await handleCargoCheckpoint(req, user, Number(segments[1]));
+      }
+      if (segments[1] && segments[2] === "damage" && segments[3] && segments[4] === "resolve" && req.method === "POST") {
+        return await handleResolveDamage(req, user, Number(segments[1]), Number(segments[3]));
+      }
+      if (segments[1] && segments[2] === "damage" && req.method === "POST") {
+        return await handleReportDamage(req, user, Number(segments[1]));
+      }
       const lookup = segments[1] === "lookup" ? segments[2] : segments[1];
       return await handleCargo(req, user, lookup);
     }

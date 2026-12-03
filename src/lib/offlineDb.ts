@@ -20,6 +20,10 @@ export interface BootstrapSnapshot {
   incidents: any[];
   notifications: any[];
   syncHistory: any[];
+  cargoTrackingEvents?: any[];
+  cargoDamageReports?: any[];
+  cargoExceptions?: any[];
+  shipmentCheckpoints?: any[];
 }
 
 export interface SyncMeta {

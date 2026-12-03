@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Html5Qrcode } from "html5-qrcode";
-import { Camera, Search, X } from "lucide-react";
+import { AlertCircle, Camera, Search, X } from "lucide-react";
 
 interface QrScannerModalProps {
   onScanCode: (code: string) => void;
@@ -8,26 +8,46 @@ interface QrScannerModalProps {
   title?: string;
 }
 
+export function extractTrackingIdentifier(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  // 1. Check URL pattern .../track/<token>
+  const trackMatch = trimmed.match(/\/track\/([A-Za-z0-9_-]+)/i);
+  if (trackMatch && trackMatch[1]) {
+    return trackMatch[1];
+  }
+
+  // 2. Check JSON payload {"system":"AURORA-LINK","code":"CRG-AUR-1001"}
+  if (trimmed.startsWith("{")) {
+    try {
+      const obj = JSON.parse(trimmed);
+      if (obj?.tracking_token) return String(obj.tracking_token);
+      if (obj?.code) return String(obj.code);
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  // 3. Plain Cargo ID or tracking token
+  if (/^[A-Za-z0-9_-]{4,64}$/.test(trimmed)) {
+    return trimmed;
+  }
+  return null;
+}
+
 export function QrScannerModal({
   onScanCode,
   onClose,
-  title = "Scan Cargo / Asset QR Code",
+  title = "Scan Cargo / Package QR Code",
 }: QrScannerModalProps) {
   const [manualCode, setManualCode] = useState("");
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [scanError, setScanError] = useState<string | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const regionId = "aurora-qr-reader";
-
-  const parseScannedText = (raw: string) => {
-    try {
-      const obj = JSON.parse(raw);
-      if (obj?.code) return String(obj.code);
-    } catch {
-      // plain code string
-    }
-    return raw.trim();
-  };
 
   useEffect(() => {
     let mounted = true;
@@ -40,9 +60,13 @@ export function QrScannerModal({
         { fps: 10, qrbox: { width: 220, height: 220 } },
         (decodedText) => {
           if (!mounted) return;
-          const code = parseScannedText(decodedText);
+          const id = extractTrackingIdentifier(decodedText);
+          if (!id) {
+            setScanError(`Invalid AURORA-LINK QR format: "${decodedText.slice(0, 40)}"`);
+            return;
+          }
           scanner.stop().catch(() => {});
-          onScanCode(code);
+          onScanCode(id);
         },
         () => {}
       )
@@ -52,7 +76,7 @@ export function QrScannerModal({
       .catch((err) => {
         if (mounted) {
           setCameraError(
-            "Camera unavailable or permission denied in this browser. Use manual code lookup below."
+            "Camera permission denied or camera hardware unavailable. Use Manual Cargo ID / Tracking Token lookup below."
           );
           console.debug("QR camera error:", err);
         }
@@ -68,8 +92,13 @@ export function QrScannerModal({
 
   const handleManualSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!manualCode.trim()) return;
-    onScanCode(parseScannedText(manualCode));
+    setScanError(null);
+    const id = extractTrackingIdentifier(manualCode);
+    if (!id) {
+      setScanError("Invalid Cargo ID or Tracking URL format.");
+      return;
+    }
+    onScanCode(id);
   };
 
   return (
@@ -89,7 +118,7 @@ export function QrScannerModal({
         </div>
 
         <div className="mt-4 overflow-hidden rounded-xl border border-slate-200 bg-slate-950">
-          <div id={regionId} className="min-h-[240px] w-full" />
+          <div id={regionId} className="min-h-[230px] w-full" />
         </div>
 
         {cameraError && (
@@ -99,27 +128,32 @@ export function QrScannerModal({
         )}
         {cameraActive && (
           <p className="mt-2 text-center text-xs text-emerald-700">
-            Camera active — point at an AURORA-LINK QR label
+            Camera active — point at an AURORA-LINK Smart Cargo QR label
+          </p>
+        )}
+        {scanError && (
+          <p className="mt-2 flex items-center gap-1.5 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">
+            <AlertCircle className="h-4 w-4 shrink-0" /> {scanError}
           </p>
         )}
 
         <form onSubmit={handleManualSubmit} className="mt-4 border-t border-slate-100 pt-4">
           <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500">
-            Manual / Barcode Scanner Entry (Works Offline)
+            Manual Cargo ID / QR Token / URL Lookup (Works Offline)
           </label>
           <div className="mt-1.5 flex gap-2">
             <input
               type="text"
               value={manualCode}
               onChange={(e) => setManualCode(e.target.value)}
-              placeholder="e.g. CRG-AUR-1001 or AST-MTR-01"
-              className="flex-1 rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm focus:border-cyan-600 focus:outline-none"
+              placeholder="e.g. CRG-AUR-1010 or aur-trk-1010-9a2e6f4b"
+              className="flex-1 rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs focus:border-cyan-600 focus:outline-none"
             />
             <button
               type="submit"
-              className="flex items-center gap-1.5 rounded-lg bg-cyan-600 px-4 py-2 text-sm font-medium text-white hover:bg-cyan-700"
+              className="flex items-center gap-1.5 rounded-lg bg-cyan-600 px-4 py-2 text-xs font-semibold text-white hover:bg-cyan-700"
             >
-              <Search className="h-4 w-4" /> Lookup
+              <Search className="h-4 w-4" /> Open Tracker
             </button>
           </div>
         </form>

@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import type { AuthUser } from "../../../src/types/aurora";
 import { getDb } from "./db";
 import { logAudit } from "./auth";
@@ -33,6 +34,10 @@ export async function handleBootstrap(user: AuthUser): Promise<Response> {
     incidents,
     notifications,
     syncHistory,
+    cargoTrackingEvents,
+    cargoDamageReports,
+    cargoExceptions,
+    shipmentCheckpoints,
   ] = await Promise.all([
     db.sql`SELECT * FROM stations ORDER BY id ASC`,
     db.sql`
@@ -50,7 +55,10 @@ export async function handleBootstrap(user: AuthUser): Promise<Response> {
       ORDER BY m.id ASC
     `,
     db.sql`
-      SELECT c.*, e.code AS expedition_code, o.name AS origin_name, d.name AS destination_name, sh.shipment_code
+      SELECT c.*, e.code AS expedition_code,
+             o.name AS origin_name, o.latitude AS origin_lat, o.longitude AS origin_lng,
+             d.name AS destination_name, d.latitude AS destination_lat, d.longitude AS destination_lng,
+             sh.shipment_code
       FROM cargo c
       LEFT JOIN expeditions e ON e.id = c.expedition_id
       LEFT JOIN stations o ON o.id = c.origin_station_id
@@ -112,8 +120,14 @@ export async function handleBootstrap(user: AuthUser): Promise<Response> {
         CASE inc.status WHEN 'Open' THEN 1 WHEN 'Acknowledged' THEN 2 WHEN 'Responding' THEN 3 ELSE 4 END,
         inc.created_at DESC
     `,
-    db.sql`SELECT * FROM notifications ORDER BY created_at DESC LIMIT 40`,
+    user.role === "super_admin"
+      ? db.sql`SELECT * FROM notifications ORDER BY created_at DESC LIMIT 40`
+      : db.sql`SELECT * FROM notifications WHERE target_role IS NULL OR target_role = ${user.role} ORDER BY created_at DESC LIMIT 40`,
     db.sql`SELECT * FROM sync_records ORDER BY synced_at DESC LIMIT 40`,
+    db.sql`SELECT * FROM cargo_tracking_events ORDER BY event_timestamp DESC, id DESC LIMIT 200`,
+    db.sql`SELECT * FROM cargo_damage_reports ORDER BY reported_at DESC LIMIT 80`,
+    db.sql`SELECT * FROM cargo_exceptions ORDER BY created_at DESC LIMIT 80`,
+    db.sql`SELECT * FROM shipment_checkpoints ORDER BY shipment_id ASC, sequence_order ASC`,
   ]);
 
   const members = membersRaw.map((m) => maskPersonnelRow(m as Record<string, unknown>, canSensitive));
@@ -134,6 +148,10 @@ export async function handleBootstrap(user: AuthUser): Promise<Response> {
     incidents,
     notifications,
     syncHistory,
+    cargoTrackingEvents,
+    cargoDamageReports,
+    cargoExceptions,
+    shipmentCheckpoints,
   });
 }
 
@@ -248,24 +266,30 @@ export async function handleCargo(req: Request, user: AuthUser, idOrCode?: strin
     const missing = requireFields(body, ["title", "category"]);
     if (missing) return jsonError(missing, 400);
     const cargoCode = String(body.cargo_code || `CRG-AUR-${Math.floor(1000 + Math.random() * 9000)}`).toUpperCase();
+    const trackingToken = String(body.tracking_token || `aur-trk-${crypto.randomBytes(5).toString("hex")}`);
     const status = String(body.status || "Registered");
+    const condition = String(body.condition || "Good");
+    const currentLocation = String(body.current_location || body.location || "NCPOR Logistics HQ, Goa");
+    const currentFacility = String(body.current_facility || "Main Cargo Staging");
     const history = [
       {
         timestamp: new Date().toISOString(),
         status,
-        location: String(body.location || "Staging Origin"),
+        location: currentLocation,
         actor: user.username,
         notes: String(body.notes || "Cargo registered"),
       },
     ];
     const rows = await db.sql`
       INSERT INTO cargo (
-        cargo_code, title, category, expedition_id, origin_station_id, destination_station_id,
-        shipment_id, weight_kg, volume_m3, priority, status, temperature_req, hazmat_class,
-        registered_by, notes, history_json, is_demo
+        cargo_code, tracking_token, title, category, expedition_id, origin_station_id, destination_station_id,
+        shipment_id, weight_kg, volume_m3, priority, status, condition, current_location, current_facility,
+        next_destination, expected_arrival_date, is_fragile, temperature_req, hazmat_class,
+        registered_by, last_scanned_at, last_scanned_by, notes, history_json, is_demo
       )
       VALUES (
         ${cargoCode},
+        ${trackingToken},
         ${String(body.title)},
         ${String(body.category)},
         ${body.expedition_id ? Number(body.expedition_id) : null},
@@ -276,8 +300,16 @@ export async function handleCargo(req: Request, user: AuthUser, idOrCode?: strin
         ${toNumber(body.volume_m3, 0)},
         ${String(body.priority || "Standard")},
         ${status},
+        ${condition},
+        ${currentLocation},
+        ${currentFacility},
+        ${String(body.next_destination || "")},
+        ${body.expected_arrival_date ? String(body.expected_arrival_date) : null},
+        ${Boolean(body.is_fragile)},
         ${String(body.temperature_req || "Ambient Polar")},
         ${String(body.hazmat_class || "None")},
+        ${user.username},
+        NOW(),
         ${user.username},
         ${String(body.notes || "")},
         ${JSON.stringify(history)}::jsonb,
@@ -285,7 +317,16 @@ export async function handleCargo(req: Request, user: AuthUser, idOrCode?: strin
       )
       RETURNING *
     `;
-    await logAudit({ user, action: "CARGO_REGISTERED", entityType: "cargo", entityId: cargoCode, details: { title: body.title } });
+    const newCargoId = Number(rows[0].id);
+    await db.sql`
+      INSERT INTO cargo_tracking_events (cargo_id, event_name, status_after, condition_after, location_name, facility_name, is_simulated_location, updated_by, updated_by_role, notes, is_public)
+      VALUES (${newCargoId}, 'Cargo Registered', ${status}, ${condition}, ${currentLocation}, ${currentFacility}, TRUE, ${user.username}, ${user.role}, ${String(body.notes || "Package registered and QR label generated")}, TRUE)
+    `;
+    await db.sql`
+      INSERT INTO cargo_locations (cargo_id, location_name, facility_name, location_type, is_simulated, recorded_by)
+      VALUES (${newCargoId}, ${currentLocation}, ${currentFacility}, 'Origin', TRUE, ${user.username})
+    `;
+    await logAudit({ user, action: "CARGO_REGISTERED", entityType: "cargo", entityId: cargoCode, details: { title: body.title, trackingToken } });
     return jsonOk({ cargo: rows[0] }, 201);
   }
 

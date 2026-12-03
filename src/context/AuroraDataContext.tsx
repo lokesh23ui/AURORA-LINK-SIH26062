@@ -59,6 +59,10 @@ const EMPTY_SNAPSHOT: BootstrapSnapshot = {
   incidents: [],
   notifications: [],
   syncHistory: [],
+  cargoTrackingEvents: [],
+  cargoDamageReports: [],
+  cargoExceptions: [],
+  shipmentCheckpoints: [],
 };
 
 const AuroraDataContext = createContext<AuroraDataContextValue | null>(null);

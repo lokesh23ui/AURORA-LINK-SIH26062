@@ -17,6 +17,8 @@ interface IncomingMutation {
 
 const ENTITY_PERMISSION: Record<string, string> = {
   cargo: "cargo:write",
+  cargo_checkpoint: "cargo:write",
+  cargo_damage: "cargo:write",
   inventory: "inventory:write",
   resupply: "inventory:write",
   movement: "movements:write",
@@ -179,6 +181,97 @@ async function applySingleMutation(
       history_json = ${JSON.stringify(history)}::jsonb, version = version + 1, updated_at = NOW()
       WHERE id = ${id}
     `;
+    return { entityId: id };
+  }
+
+  if (mut.entityType === "cargo_checkpoint") {
+    const id = Number(mut.entityId);
+    const curRows = await db.sql<Record<string, unknown>>`SELECT * FROM cargo WHERE id = ${id} LIMIT 1`;
+    if (curRows.length === 0) throw new Error("Cargo record not found on server");
+    const cur = curRows[0];
+    if (!mut.forceOverwrite && mut.baseVersion !== undefined && Number(cur.version) !== mut.baseVersion) {
+      return { conflict: true, serverSnapshot: cur };
+    }
+    const nextStatus = String(p.status || cur.status);
+    const nextCondition = String(p.condition || cur.condition);
+    const locationName = String(p.location_name || cur.current_location || "Offline Checkpoint");
+    const facilityName = String(p.facility_name || cur.current_facility || "");
+    const eventName = String(p.event_name || `Offline Checkpoint — ${nextStatus}`);
+    const eventTs = String(p.event_timestamp || new Date().toISOString());
+    const notes = String(p.notes || "Synced from offline QR checkpoint");
+
+    const history = Array.isArray(cur.history_json) ? [...cur.history_json] : [];
+    history.push({ timestamp: eventTs, status: nextStatus, location: locationName, actor: user.username, notes });
+
+    await db.sql`
+      UPDATE cargo
+      SET status = ${nextStatus},
+          condition = ${nextCondition},
+          last_known_location = CASE WHEN current_location != ${locationName} THEN current_location ELSE last_known_location END,
+          current_location = ${locationName},
+          current_facility = ${facilityName},
+          last_scanned_at = ${eventTs}::timestamptz,
+          last_scanned_by = ${user.username},
+          history_json = ${JSON.stringify(history)}::jsonb,
+          version = version + 1,
+          updated_at = NOW()
+      WHERE id = ${id}
+    `;
+    await db.sql`
+      INSERT INTO cargo_tracking_events (cargo_id, event_name, status_after, condition_after, location_name, facility_name, is_simulated_location, updated_by, updated_by_role, notes, is_public, event_timestamp, client_mutation_id)
+      VALUES (${id}, ${eventName}, ${nextStatus}, ${nextCondition}, ${locationName}, ${facilityName}, TRUE, ${user.username}, ${user.role}, ${notes}, TRUE, ${eventTs}::timestamptz, ${mut.clientMutationId})
+      ON CONFLICT (client_mutation_id) DO NOTHING
+    `;
+    await db.sql`
+      INSERT INTO cargo_locations (cargo_id, location_name, facility_name, location_type, is_simulated, recorded_by, recorded_at)
+      VALUES (${id}, ${locationName}, ${facilityName}, 'Checkpoint', TRUE, ${user.username}, ${eventTs}::timestamptz)
+    `;
+    return { entityId: id };
+  }
+
+  if (mut.entityType === "cargo_damage") {
+    const id = Number(mut.entityId);
+    const curRows = await db.sql<Record<string, unknown>>`SELECT * FROM cargo WHERE id = ${id} LIMIT 1`;
+    if (curRows.length === 0) throw new Error("Cargo record not found on server");
+    const cur = curRows[0];
+    if (!mut.forceOverwrite && mut.baseVersion !== undefined && Number(cur.version) !== mut.baseVersion) {
+      return { conflict: true, serverSnapshot: cur };
+    }
+    const damageCat = String(p.damage_category || "Damaged");
+    const severity = String(p.severity || "High");
+    const description = String(p.description || "Damage reported offline");
+    const locationName = String(p.reported_location || cur.current_location || "Offline Field");
+    const reportedAt = String(p.reported_at || new Date().toISOString());
+    const reportCode = `DMG-OFF-${Date.now().toString().slice(-5)}`;
+    const excCode = `EXC-OFF-${Date.now().toString().slice(-5)}`;
+
+    const dmgRows = await db.sql`
+      INSERT INTO cargo_damage_reports (report_code, cargo_id, damage_category, severity, description, reported_location, reported_at, reported_by, reported_by_role, previous_condition, inspection_notes, resolution_status, client_mutation_id)
+      VALUES (${reportCode}, ${id}, ${damageCat}, ${severity}, ${description}, ${locationName}, ${reportedAt}::timestamptz, ${user.username}, ${user.role}, ${String(cur.condition || "Good")}, 'Action Required: Inspection before dispatch.', 'Open', ${mut.clientMutationId})
+      ON CONFLICT (client_mutation_id) DO NOTHING
+      RETURNING id
+    `;
+    if (dmgRows.length > 0) {
+      await db.sql`
+        INSERT INTO cargo_exceptions (exception_code, cargo_id, damage_report_id, exception_type, severity, title, description, location_name, status, created_by)
+        VALUES (${excCode}, ${id}, ${Number(dmgRows[0].id)}, 'Damage', ${severity}, ${`Offline Damage Alert (${cur.cargo_code}): ${damageCat}`}, ${description}, ${locationName}, 'Open', ${user.username})
+      `;
+    }
+    await db.sql`
+      INSERT INTO cargo_tracking_events (cargo_id, event_name, status_after, condition_after, location_name, is_simulated_location, updated_by, updated_by_role, notes, is_public, event_timestamp, client_mutation_id)
+      VALUES (${id}, ${`Damage Reported — ${damageCat}`}, 'Damaged', ${damageCat}, ${locationName}, TRUE, ${user.username}, ${user.role}, ${description}, TRUE, ${reportedAt}::timestamptz, ${mut.clientMutationId + "-evt"})
+      ON CONFLICT (client_mutation_id) DO NOTHING
+    `;
+    await db.sql`
+      UPDATE cargo SET status = 'Damaged', condition = ${damageCat}, current_location = ${locationName}, last_scanned_at = ${reportedAt}::timestamptz, last_scanned_by = ${user.username}, version = version + 1, updated_at = NOW()
+      WHERE id = ${id}
+    `;
+    for (const targetRole of ["logistics_manager", "super_admin"]) {
+      await db.sql`
+        INSERT INTO notifications (title, message, severity, module, target_role, entity_type, entity_id)
+        VALUES (${`OFFLINE DAMAGE SYNCED: ${cur.cargo_code}`}, ${`${cur.title}: ${damageCat} (${severity}) at ${locationName}`}, 'critical', 'Smart Cargo', ${targetRole}, 'cargo', ${id})
+      `;
+    }
     return { entityId: id };
   }
 

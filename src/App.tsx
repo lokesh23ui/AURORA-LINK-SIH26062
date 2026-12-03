@@ -16,6 +16,7 @@ import { LogisticsPage } from "./pages/LogisticsPage";
 import { ReportsPage } from "./pages/ReportsPage";
 import { SyncQueuePage } from "./pages/SyncQueuePage";
 import { AdminPage } from "./pages/AdminPage";
+import { PublicTrackPage } from "./pages/PublicTrackPage";
 
 function ProtectedRoute({
   children,
@@ -51,6 +52,7 @@ export default function App() {
         <BrowserRouter>
           <Routes>
             <Route path="/login" element={<LoginPage />} />
+            <Route path="/track/:trackingId" element={<PublicTrackPage />} />
             <Route
               path="/"
               element={
