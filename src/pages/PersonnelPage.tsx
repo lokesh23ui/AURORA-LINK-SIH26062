@@ -3,12 +3,25 @@ import { Lock, Plus, UserCheck, UserMinus, Users, X } from "lucide-react";
 import { useAuroraData } from "../context/AuroraDataContext";
 import { useAuth } from "../context/AuthContext";
 import { apiFetch } from "../lib/apiClient";
+import { ActionButton } from "../components/ActionButton";
+import type { ExpeditionMember } from "../types/aurora";
 
 export function PersonnelPage() {
-  const { data, refreshData, notify } = useAuroraData();
+  const { data, patchSnapshot, notify } = useAuroraData();
   const { can } = useAuth();
   const canSensitive = can("personnel:sensitive");
   const [showAdd, setShowAdd] = useState(false);
+  const [submittingAdd, setSubmittingAdd] = useState(false);
+
+  // Per-row action state: tracks loading & brief success feedback without blocking other rows
+  const [pendingAction, setPendingAction] = useState<{
+    id: number;
+    action: "Checked In" | "Checked Out";
+  } | null>(null);
+  const [recentSuccess, setRecentSuccess] = useState<{
+    id: number;
+    action: "Checked In" | "Checked Out";
+  } | null>(null);
 
   const [name, setName] = useState("");
   const [roleExp, setRoleExp] = useState("Research Scientist");
@@ -20,8 +33,9 @@ export function PersonnelPage() {
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSubmittingAdd(true);
     try {
-      await apiFetch("/api/personnel", {
+      const res = await apiFetch<{ member: ExpeditionMember }>("/api/personnel", {
         method: "POST",
         body: JSON.stringify({
           personnel_name: name,
@@ -33,26 +47,71 @@ export function PersonnelPage() {
           emergency_contact_phone: ecPhone,
         }),
       });
+      const stObj = data.stations.find((s) => s.id === Number(stationId));
+      const expObj = data.expeditions.find((x) => x.id === Number(expId));
+      patchSnapshot((prev) => ({
+        ...prev,
+        members: [
+          ...prev.members,
+          {
+            ...res.member,
+            station_name: stObj?.name || "",
+            expedition_title: expObj?.title || "",
+          },
+        ],
+      }));
       notify("Personnel registered to expedition roster", "success");
       setShowAdd(false);
       setName("");
       setSpec("");
-      await refreshData();
     } catch (err: any) {
       notify(err?.message || "Failed to add personnel", "error");
+    } finally {
+      setSubmittingAdd(false);
     }
   };
 
-  const updateStatus = async (id: number, status: string) => {
+  const handleCheckInOut = async (
+    member: ExpeditionMember,
+    nextStatus: "Checked In" | "Checked Out"
+  ) => {
+    if (pendingAction?.id === member.id) return;
+    setPendingAction({ id: member.id, action: nextStatus });
+
     try {
-      await apiFetch(`/api/personnel/${id}`, {
+      const res = await apiFetch<{
+        member: ExpeditionMember;
+        stations?: any[];
+        movement?: any;
+      }>(`/api/personnel/${member.id}`, {
         method: "PATCH",
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({
+          status: nextStatus,
+          version: member.version,
+        }),
       });
-      notify(`Personnel status updated to ${status}`, "success");
-      await refreshData();
+
+      // Surgically update member, station occupancy, and movement history in one pass
+      patchSnapshot((prev) => ({
+        ...prev,
+        members: prev.members.map((m) => (m.id === member.id ? res.member : m)),
+        stations: res.stations && res.stations.length > 0 ? res.stations : prev.stations,
+        movements: res.movement ? [res.movement, ...prev.movements] : prev.movements,
+      }));
+
+      setRecentSuccess({ id: member.id, action: nextStatus });
+      setTimeout(() => {
+        setRecentSuccess((cur) => (cur?.id === member.id ? null : cur));
+      }, 1800);
+
+      notify(
+        `${res.member.personnel_name} ${nextStatus === "Checked In" ? "checked in" : "checked out"} successfully.`,
+        "success"
+      );
     } catch (err: any) {
-      notify(err?.message || "Update failed", "error");
+      notify(err?.message || "Unable to update personnel status", "error");
+    } finally {
+      setPendingAction(null);
     }
   };
 
@@ -64,21 +123,55 @@ export function PersonnelPage() {
             Expedition Personnel Roster
           </h1>
           <p className="text-sm text-slate-500">
-            Team allocation, station check-in/out, medical clearance &amp; RBAC-protected emergency contacts
+            Team allocation, station check-in/out, occupancy tracking &amp; RBAC-protected emergency contacts
           </p>
         </div>
         {can("personnel:write") && (
-          <button
+          <ActionButton
+            variant="primary"
+            icon={<Plus className="h-4 w-4 text-cyan-400" />}
             onClick={() => {
               setExpId(String(data.expeditions[0]?.id || ""));
               setStationId(String(data.stations[0]?.id || ""));
               setShowAdd(true);
             }}
-            className="flex items-center gap-2 rounded-xl bg-[#0A192F] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#132B4D]"
+            className="rounded-xl px-4 py-2.5 text-xs"
           >
-            <Plus className="h-4 w-4 text-cyan-400" /> Register Personnel
-          </button>
+            Register Personnel
+          </ActionButton>
         )}
+      </div>
+
+      {/* Live Station Occupancy Summary Strip */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        {data.stations
+          .filter((s) => s.region !== "Logistics Hub")
+          .map((st) => {
+            const occ =
+              st.current_occupancy ??
+              data.members.filter(
+                (m) =>
+                  m.assigned_station_id === st.id &&
+                  (m.status === "Checked In" || m.status === "In Field")
+              ).length;
+            return (
+              <div
+                key={st.id}
+                className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs shadow-xs"
+              >
+                <div>
+                  <div className="font-mono text-[10px] font-bold text-cyan-700">{st.code}</div>
+                  <div className="font-semibold text-slate-900">{st.name}</div>
+                </div>
+                <div className="text-right">
+                  <div className="font-display text-lg font-bold text-[#0A192F]">
+                    {occ} <span className="text-xs font-normal text-slate-400">/ {st.capacity_personnel}</span>
+                  </div>
+                  <div className="text-[10px] text-slate-500">Active Occupancy</div>
+                </div>
+              </div>
+            );
+          })}
       </div>
 
       {!canSensitive && (
@@ -99,74 +192,114 @@ export function PersonnelPage() {
                 <th className="px-4 py-3">Role &amp; Specialization</th>
                 <th className="px-4 py-3">Station / Expedition</th>
                 <th className="px-4 py-3">Medical &amp; Emergency Contact</th>
-                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3">Status &amp; Timestamps</th>
                 <th className="px-4 py-3 text-right">Check-In / Out</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {data.members.map((m) => (
-                <tr key={m.id}>
-                  <td className="px-4 py-3">
-                    <span className="font-mono text-[10px] font-bold text-cyan-800">
-                      {m.personnel_code}
-                    </span>
-                    <div className="font-semibold text-slate-900">{m.personnel_name}</div>
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="font-medium text-slate-800">{m.role_in_expedition}</div>
-                    <div className="text-[11px] text-slate-500">{m.specialization}</div>
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="font-medium text-slate-700">{m.station_name || "Unassigned"}</div>
-                    <div className="text-[11px] text-slate-400">{m.expedition_title || "—"}</div>
-                  </td>
-                  <td className="px-4 py-3">
-                    {canSensitive ? (
-                      <div>
-                        <div className="text-emerald-700">{m.medical_clearance}</div>
-                        <div className="text-[11px] text-slate-500">
-                          ICE: {m.emergency_contact_name} ({m.emergency_contact_phone})
-                        </div>
-                      </div>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-0.5 text-[11px] text-slate-500">
-                        <Lock className="h-3 w-3" /> [Restricted]
+              {data.members.map((m) => {
+                const isRowPending = pendingAction?.id === m.id;
+                const isCheckingIn = isRowPending && pendingAction?.action === "Checked In";
+                const isCheckingOut = isRowPending && pendingAction?.action === "Checked Out";
+                const isHighlighted = recentSuccess?.id === m.id;
+                const canCheckIn = m.status !== "Checked In";
+                const canCheckOut = m.status === "Checked In" || m.status === "In Field";
+
+                return (
+                  <tr
+                    key={m.id}
+                    className={`transition-colors duration-300 ${
+                      isHighlighted ? "bg-emerald-50/70" : ""
+                    }`}
+                  >
+                    <td className="px-4 py-3">
+                      <span className="font-mono text-[10px] font-bold text-cyan-800">
+                        {m.personnel_code}
                       </span>
-                    )}
-                  </td>
-                  <td className="px-4 py-3">
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                        m.status === "In Field"
-                          ? "bg-amber-100 text-amber-800"
-                          : m.status === "Checked In"
-                            ? "bg-emerald-100 text-emerald-700"
-                            : "bg-slate-100 text-slate-700"
-                      }`}
-                    >
-                      {m.status}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 text-right">
-                    {can("personnel:write") && (
-                      <div className="flex justify-end gap-1.5">
-                        <button
-                          onClick={() => updateStatus(m.id, "Checked In")}
-                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
-                        >
-                          <UserCheck className="h-3 w-3" /> Check In
-                        </button>
-                        <button
-                          onClick={() => updateStatus(m.id, "Checked Out")}
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
-                        >
-                          <UserMinus className="h-3 w-3" /> Check Out
-                        </button>
+                      <div className="font-semibold text-slate-900">{m.personnel_name}</div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="font-medium text-slate-800">{m.role_in_expedition}</div>
+                      <div className="text-[11px] text-slate-500">{m.specialization}</div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="font-medium text-slate-700">{m.station_name || "Unassigned"}</div>
+                      <div className="text-[11px] text-slate-400">{m.expedition_title || "—"}</div>
+                    </td>
+                    <td className="px-4 py-3">
+                      {canSensitive ? (
+                        <div>
+                          <div className="text-emerald-700">{m.medical_clearance}</div>
+                          <div className="text-[11px] text-slate-500">
+                            ICE: {m.emergency_contact_name} ({m.emergency_contact_phone})
+                          </div>
+                        </div>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-2 py-0.5 text-[11px] text-slate-500">
+                          <Lock className="h-3 w-3" /> [Restricted]
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
+                      <span
+                        className={`inline-block rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition-colors duration-200 ${
+                          m.status === "In Field"
+                            ? "bg-amber-100 text-amber-800"
+                            : m.status === "Checked In"
+                              ? "bg-emerald-100 text-emerald-700"
+                              : m.status === "Checked Out"
+                                ? "bg-slate-200 text-slate-800"
+                                : "bg-slate-100 text-slate-700"
+                        }`}
+                      >
+                        {m.status}
+                      </span>
+                      <div className="mt-1 space-y-0.5 font-mono text-[10px] text-slate-400">
+                        {m.checkin_at && <div>In: {new Date(m.checkin_at).toLocaleString()}</div>}
+                        {m.checkout_at && <div>Out: {new Date(m.checkout_at).toLocaleString()}</div>}
                       </div>
-                    )}
-                  </td>
-                </tr>
-              ))}
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      {can("personnel:write") && (
+                        <div className="flex justify-end gap-1.5">
+                          <ActionButton
+                            variant="success"
+                            loading={isCheckingIn}
+                            loadingLabel="Checking In..."
+                            success={recentSuccess?.id === m.id && recentSuccess?.action === "Checked In"}
+                            successLabel="Checked In"
+                            disabled={!canCheckIn || isRowPending}
+                            icon={<UserCheck className="h-3 w-3" />}
+                            onClick={() => handleCheckInOut(m, "Checked In")}
+                            className="rounded-lg px-2.5 py-1 text-[11px]"
+                            title={canCheckIn ? "Check personnel into assigned station" : "Already Checked In"}
+                          >
+                            Check In
+                          </ActionButton>
+                          <ActionButton
+                            variant="outline"
+                            loading={isCheckingOut}
+                            loadingLabel="Checking Out..."
+                            success={recentSuccess?.id === m.id && recentSuccess?.action === "Checked Out"}
+                            successLabel="Checked Out"
+                            disabled={!canCheckOut || isRowPending}
+                            icon={<UserMinus className="h-3 w-3" />}
+                            onClick={() => handleCheckInOut(m, "Checked Out")}
+                            className="rounded-lg px-2.5 py-1 text-[11px]"
+                            title={
+                              canCheckOut
+                                ? "Check personnel out of station"
+                                : "Only Checked In or In Field personnel can be checked out"
+                            }
+                          >
+                            Check Out
+                          </ActionButton>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -200,7 +333,9 @@ export function PersonnelPage() {
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setShowAdd(false)} className="rounded-lg border px-4 py-2 text-xs">Cancel</button>
-              <button type="submit" className="rounded-lg bg-[#0A192F] px-4 py-2 text-xs font-semibold text-white">Register</button>
+              <ActionButton type="submit" variant="primary" loading={submittingAdd} loadingLabel="Saving..." className="rounded-lg px-4 py-2 text-xs">
+                Save Member
+              </ActionButton>
             </div>
           </form>
         </div>

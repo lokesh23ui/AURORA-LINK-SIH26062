@@ -22,6 +22,7 @@ import { apiFetch } from "../lib/apiClient";
 import { CargoTrackMap } from "../components/CargoTrackMap";
 import { DamageReportModal, type EvidenceDraft } from "../components/DamageReportModal";
 import { QrCodeModal } from "../components/QrCodeModal";
+import { ActionButton } from "../components/ActionButton";
 import type {
   CargoCondition,
   CargoDamageReport,
@@ -99,12 +100,14 @@ export function PublicTrackPage() {
   const [cpFacility, setCpFacility] = useState("");
   const [cpCondition, setCpCondition] = useState<CargoCondition>("Good");
   const [cpNotes, setCpNotes] = useState("");
+  const [submittingCp, setSubmittingCp] = useState(false);
 
   const [damageModalOpen, setDamageModalOpen] = useState(false);
   const [resolveTarget, setResolveTarget] = useState<CargoDamageReport | null>(null);
   const [resolveNotes, setResolveNotes] = useState("Inspected contents; protective repacking complete.");
   const [resolveNextCondition, setResolveNextCondition] = useState<CargoCondition>("Good");
   const [resolveNextStatus, setResolveNextStatus] = useState<CargoStatus>("Ready for Dispatch");
+  const [submittingResolve, setSubmittingResolve] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
 
   const loadTracking = useCallback(async () => {
@@ -188,6 +191,7 @@ export function PublicTrackPage() {
     if (!actionModal || !trackData?.package?.id) return;
     const pkg = trackData.package;
     const eventTs = new Date().toISOString();
+    setSubmittingCp(true);
 
     try {
       await mutateOrQueue({
@@ -246,6 +250,8 @@ export function PublicTrackPage() {
       await loadTracking();
     } catch (err: any) {
       notify(err?.message || "Failed to update checkpoint", "error");
+    } finally {
+      setSubmittingCp(false);
     }
   };
 
@@ -291,6 +297,7 @@ export function PublicTrackPage() {
   const handleResolveDamage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!resolveTarget || !trackData?.package?.id) return;
+    setSubmittingResolve(true);
     try {
       await apiFetch(`/api/cargo/${trackData.package.id}/damage/${resolveTarget.id}/resolve`, {
         method: "POST",
@@ -305,6 +312,8 @@ export function PublicTrackPage() {
       await loadTracking();
     } catch (err: any) {
       notify(err?.message || "Failed to resolve damage report", "error");
+    } finally {
+      setSubmittingResolve(false);
     }
   };
 
@@ -619,12 +628,14 @@ export function PublicTrackPage() {
               <h2 className="font-display flex items-center gap-2 text-base font-bold text-[#0A192F]">
                 <ClipboardCheck className="h-5 w-5 text-cyan-600" /> Logistics Personnel Scanning Actions
               </h2>
-              <button
+              <ActionButton
+                variant="warning"
+                icon={<AlertTriangle className="h-3.5 w-3.5" />}
                 onClick={() => setDamageModalOpen(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-orange-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-orange-700"
+                className="rounded-xl px-3.5 py-2 text-xs font-bold"
               >
-                <AlertTriangle className="h-3.5 w-3.5" /> Report Damage + Photo Evidence
-              </button>
+                Report Damage + Photo Evidence
+              </ActionButton>
             </div>
             <div className="mt-3 flex flex-wrap gap-2">
               {LOGISTICS_ACTIONS.map((act) => (
@@ -833,7 +844,9 @@ export function PublicTrackPage() {
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setActionModal(null)} className="rounded-lg border px-4 py-2 text-xs">Cancel</button>
-              <button type="submit" className="rounded-lg bg-[#0A192F] px-4 py-2 text-xs font-semibold text-white">Save Checkpoint (Offline-Safe)</button>
+              <ActionButton type="submit" variant="primary" loading={submittingCp} loadingLabel="Saving..." className="rounded-lg px-4 py-2 text-xs">
+                Save Checkpoint (Offline-Safe)
+              </ActionButton>
             </div>
           </form>
         </div>
@@ -880,7 +893,9 @@ export function PublicTrackPage() {
             </div>
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setResolveTarget(null)} className="rounded-lg border px-4 py-2 text-xs">Cancel</button>
-              <button type="submit" className="rounded-lg bg-emerald-700 px-4 py-2 text-xs font-bold text-white">Confirm Resolution</button>
+              <ActionButton type="submit" variant="success" loading={submittingResolve} loadingLabel="Saving..." className="rounded-lg px-4 py-2 text-xs font-bold">
+                Confirm Resolution
+              </ActionButton>
             </div>
           </form>
         </div>

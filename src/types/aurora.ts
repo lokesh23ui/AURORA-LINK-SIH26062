@@ -29,6 +29,7 @@ export interface Station {
   longitude: number;
   elevation_m: number;
   capacity_personnel: number;
+  current_occupancy?: number;
   status: string;
   comms_status: string;
   weather_summary: string;
@@ -81,6 +82,7 @@ export interface ExpeditionMember {
   medical_clearance?: string;
   checkin_at: string | null;
   checkout_at: string | null;
+  last_updated_by?: string | null;
   is_demo: boolean;
   version: number;
   updated_at: string;

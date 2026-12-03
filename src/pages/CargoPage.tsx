@@ -17,6 +17,7 @@ import { useAuth } from "../context/AuthContext";
 import type { CargoCondition, CargoItem, CargoStatus } from "../types/aurora";
 import { QrCodeModal } from "../components/QrCodeModal";
 import { QrScannerModal } from "../components/QrScannerModal";
+import { ActionButton } from "../components/ActionButton";
 import { getConditionBadgeStyle, getStatusBadgeStyle } from "./PublicTrackPage";
 
 const ALL_CARGO_STATUSES: CargoStatus[] = [
@@ -76,7 +77,9 @@ export function CargoPage() {
 
   const [qrTarget, setQrTarget] = useState<CargoItem | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [openingScanner, setOpeningScanner] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
+  const [submittingCargo, setSubmittingCargo] = useState(false);
 
   // Create form
   const [title, setTitle] = useState("");
@@ -160,85 +163,104 @@ export function CargoPage() {
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSubmittingCargo(true);
     const cargoCode = `CRG-AUR-${Math.floor(1000 + Math.random() * 9000)}`;
     const token = `aur-trk-${Math.random().toString(16).slice(2, 10)}`;
     const originObj = data.stations.find((s) => s.id === Number(originId));
     const destObj = data.stations.find((s) => s.id === Number(destId));
     const expObj = data.expeditions.find((x) => x.id === Number(expeditionId));
 
-    await mutateOrQueue({
-      entityType: "cargo",
-      operation: "CREATE",
-      summary: `Register cargo ${cargoCode} (${title})`,
-      apiPath: "/api/cargo",
-      method: "POST",
-      payload: {
-        cargo_code: cargoCode,
-        tracking_token: token,
-        title,
-        category,
-        expedition_id: expeditionId ? Number(expeditionId) : null,
-        origin_station_id: originId ? Number(originId) : null,
-        destination_station_id: destId ? Number(destId) : null,
-        weight_kg: Number(weightKg) || 0,
-        priority,
-        temperature_req: tempReq,
-        is_fragile: isFragile,
-        current_location: originObj?.name || "NCPOR Logistics HQ, Goa",
-        next_destination: destObj?.name || "Polar Station",
-        notes,
-        location: originObj?.name || "Staging Hub",
-      },
-      optimisticUpdate: (prev) => ({
-        ...prev,
-        cargo: [
-          {
-            id: -Date.now(),
-            cargo_code: cargoCode,
-            tracking_token: token,
-            title,
-            category,
-            expedition_id: expeditionId ? Number(expeditionId) : null,
-            expedition_code: expObj?.code,
-            origin_station_id: originId ? Number(originId) : null,
-            origin_name: originObj?.name || "",
-            destination_station_id: destId ? Number(destId) : null,
-            destination_name: destObj?.name || "",
-            shipment_id: null,
-            weight_kg: Number(weightKg) || 0,
-            volume_m3: 0.5,
-            priority,
-            status: "Registered",
-            condition: "Good",
-            current_location: originObj?.name || "NCPOR Logistics HQ, Goa",
-            current_facility: "Staging Warehouse",
-            last_known_location: "",
-            next_destination: destObj?.name || "",
-            expected_arrival_date: null,
-            last_scanned_at: new Date().toISOString(),
-            last_scanned_by: user?.username || "field",
-            is_fragile: isFragile,
-            temperature_req: tempReq,
-            hazmat_class: "None",
-            registered_by: user?.username || "field",
-            dispatched_at: null,
-            arrived_at: null,
-            received_at: null,
-            notes,
-            history_json: [],
-            is_demo: false,
-            version: 1,
-            updated_at: new Date().toISOString(),
-          },
-          ...prev.cargo,
-        ],
-      }),
-    });
-
-    setShowCreate(false);
-    setTitle("");
-    setNotes("");
-    setIsFragile(false);
+    try {
+      await mutateOrQueue({
+        entityType: "cargo",
+        operation: "CREATE",
+        summary: `Register cargo ${cargoCode} (${title})`,
+        apiPath: "/api/cargo",
+        method: "POST",
+        payload: {
+          cargo_code: cargoCode,
+          tracking_token: token,
+          title,
+          category,
+          expedition_id: expeditionId ? Number(expeditionId) : null,
+          origin_station_id: originId ? Number(originId) : null,
+          destination_station_id: destId ? Number(destId) : null,
+          weight_kg: Number(weightKg) || 0,
+          priority,
+          temperature_req: tempReq,
+          is_fragile: isFragile,
+          current_location: originObj?.name || "NCPOR Logistics HQ, Goa",
+          next_destination: destObj?.name || "Polar Station",
+          notes,
+          location: originObj?.name || "Staging Hub",
+        },
+        onSuccessUpdate: (prev, res) => ({
+          ...prev,
+          cargo: [
+            {
+              ...res.cargo,
+              expedition_code: expObj?.code,
+              origin_name: originObj?.name || "",
+              destination_name: destObj?.name || "",
+            },
+            ...prev.cargo,
+          ],
+        }),
+        optimisticUpdate: (prev) => ({
+          ...prev,
+          cargo: [
+            {
+              id: -Date.now(),
+              cargo_code: cargoCode,
+              tracking_token: token,
+              title,
+              category,
+              expedition_id: expeditionId ? Number(expeditionId) : null,
+              expedition_code: expObj?.code,
+              origin_station_id: originId ? Number(originId) : null,
+              origin_name: originObj?.name || "",
+              destination_station_id: destId ? Number(destId) : null,
+              destination_name: destObj?.name || "",
+              shipment_id: null,
+              weight_kg: Number(weightKg) || 0,
+              volume_m3: 0.5,
+              priority,
+              status: "Registered",
+              condition: "Good",
+              current_location: originObj?.name || "NCPOR Logistics HQ, Goa",
+              current_facility: "Staging Warehouse",
+              last_known_location: "",
+              next_destination: destObj?.name || "",
+              expected_arrival_date: null,
+              last_scanned_at: new Date().toISOString(),
+              last_scanned_by: user?.username || "field",
+              is_fragile: isFragile,
+              temperature_req: tempReq,
+              hazmat_class: "None",
+              registered_by: user?.username || "field",
+              dispatched_at: null,
+              arrived_at: null,
+              received_at: null,
+              notes,
+              history_json: [],
+              is_demo: false,
+              version: 1,
+              updated_at: new Date().toISOString(),
+            },
+            ...prev.cargo,
+          ],
+        }),
+      });
+      notify(`Cargo ${cargoCode} registered`, "success");
+      setShowCreate(false);
+      setTitle("");
+      setNotes("");
+      setIsFragile(false);
+    } catch (err: any) {
+      notify(err?.message || "Failed to register cargo", "error");
+    } finally {
+      setSubmittingCargo(false);
+    }
   };
 
   return (
@@ -253,24 +275,34 @@ export function CargoPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button
-            onClick={() => setScannerOpen(true)}
-            className="flex items-center gap-2 rounded-xl bg-cyan-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-cyan-700"
+          <ActionButton
+            variant="cyan"
+            loading={openingScanner}
+            loadingLabel="Opening Scanner..."
+            icon={<ScanLine className="h-4 w-4" />}
+            onClick={() => {
+              setOpeningScanner(true);
+              setScannerOpen(true);
+              setTimeout(() => setOpeningScanner(false), 180);
+            }}
+            className="rounded-xl px-4 py-2.5 text-xs"
           >
-            <ScanLine className="h-4 w-4" /> Scan Cargo QR
-          </button>
+            Scan Cargo QR
+          </ActionButton>
           {can("cargo:write") && (
-            <button
+            <ActionButton
+              variant="primary"
+              icon={<Plus className="h-4 w-4 text-cyan-400" />}
               onClick={() => {
                 setExpeditionId(String(data.expeditions[0]?.id || ""));
                 setOriginId(String(data.stations.find((s) => s.code === "NCPOR-GOA")?.id || data.stations[0]?.id || ""));
                 setDestId(String(data.stations.find((s) => s.code === "BHARATI")?.id || data.stations[0]?.id || ""));
                 setShowCreate(true);
               }}
-              className="flex items-center gap-2 rounded-xl bg-[#0A192F] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#132B4D]"
+              className="rounded-xl px-4 py-2.5 text-xs"
             >
-              <Plus className="h-4 w-4 text-cyan-400" /> Register Cargo
-            </button>
+              Register Cargo
+            </ActionButton>
           )}
         </div>
       </div>
@@ -449,19 +481,23 @@ export function CargoPage() {
                   </td>
                   <td className="px-4 py-3 text-right">
                     <div className="flex justify-end gap-1.5">
-                      <button
+                      <ActionButton
+                        variant="outline"
                         onClick={() => setQrTarget(item)}
-                        className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                        icon={<QrCode className="h-3.5 w-3.5" />}
+                        className="rounded-lg px-2.5 py-1 text-[11px]"
                         title="Industrial Printable QR Label"
                       >
-                        <QrCode className="inline h-3.5 w-3.5" /> Label
-                      </button>
-                      <button
+                        Label
+                      </ActionButton>
+                      <ActionButton
+                        variant="primary"
                         onClick={() => navigate(`/track/${item.tracking_token || item.cargo_code}`)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-[#0A192F] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#132B4D]"
+                        icon={<ExternalLink className="h-3 w-3" />}
+                        className="rounded-lg px-2.5 py-1 text-[11px]"
                       >
-                        <ExternalLink className="h-3 w-3" /> Track
-                      </button>
+                        Track
+                      </ActionButton>
                     </div>
                   </td>
                 </tr>
@@ -579,7 +615,9 @@ export function CargoPage() {
 
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setShowCreate(false)} className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700">Cancel</button>
-              <button type="submit" className="rounded-lg bg-[#0A192F] px-4 py-2 text-xs font-semibold text-white">Register &amp; Mint QR Token</button>
+              <ActionButton type="submit" variant="primary" loading={submittingCargo} loadingLabel="Saving..." className="rounded-lg px-4 py-2 text-xs">
+                Register &amp; Mint QR Token
+              </ActionButton>
             </div>
           </form>
         </div>

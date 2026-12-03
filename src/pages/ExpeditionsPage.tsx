@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { CheckCircle2, Circle, Compass, FileText, Plus, X } from "lucide-react";
 import { useAuroraData } from "../context/AuroraDataContext";
 import { useAuth } from "../context/AuthContext";
+import { ActionButton } from "../components/ActionButton";
 import type { Expedition, Milestone } from "../types/aurora";
 
 export function ExpeditionsPage() {
@@ -10,6 +11,7 @@ export function ExpeditionsPage() {
   const [selected, setSelected] = useState<Expedition | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
+  const [savingExp, setSavingExp] = useState(false);
 
   const [title, setTitle] = useState("");
   const [polarRegion, setPolarRegion] = useState<"Antarctic" | "Arctic">("Antarctic");
@@ -49,83 +51,98 @@ export function ExpeditionsPage() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSavingExp(true);
     const stObj = data.stations.find((s) => s.id === Number(stationId));
-    if (editingId) {
-      const existing = data.expeditions.find((x) => x.id === editingId);
-      await mutateOrQueue({
-        entityType: "expedition",
-        entityId: editingId,
-        operation: "UPDATE",
-        baseVersion: existing?.version,
-        summary: `Update expedition ${existing?.code}`,
-        apiPath: `/api/expeditions/${editingId}`,
-        method: "PATCH",
-        payload: {
-          title,
-          destination_station_id: stationId ? Number(stationId) : null,
-          vessel_name: vesselName,
-          status,
-          objectives,
-        },
-        optimisticUpdate: (prev) => ({
-          ...prev,
-          expeditions: prev.expeditions.map((x) =>
-            x.id === editingId
-              ? { ...x, title, vessel_name: vesselName, status, objectives, station_name: stObj?.name }
-              : x
-          ),
-        }),
-      });
-    } else {
-      const tempCode = `EXP-${Date.now().toString().slice(-5)}`;
-      const defaultMilestones: Milestone[] = [
-        { id: "m1", title: "Staging & Cargo Consolidation", target_date: departureDate, completed: false },
-        { id: "m2", title: "Polar Station Arrival", target_date: arrivalDate, completed: false },
-      ];
-      await mutateOrQueue({
-        entityType: "expedition",
-        operation: "CREATE",
-        summary: `Create expedition ${title}`,
-        apiPath: "/api/expeditions",
-        method: "POST",
-        payload: {
-          code: tempCode,
-          title,
-          polar_region: polarRegion,
-          destination_station_id: stationId ? Number(stationId) : null,
-          vessel_name: vesselName,
-          departure_date: departureDate,
-          arrival_date: arrivalDate,
-          status,
-          objectives,
-          milestones_json: defaultMilestones,
-        },
-        optimisticUpdate: (prev) => ({
-          ...prev,
-          expeditions: [
-            {
-              id: -Date.now(),
-              code: tempCode,
-              title,
-              polar_region: polarRegion,
-              destination_station_id: stationId ? Number(stationId) : null,
-              station_name: stObj?.name || "",
-              vessel_name: vesselName,
-              departure_date: departureDate,
-              arrival_date: arrivalDate,
-              status,
-              objectives,
-              milestones_json: defaultMilestones,
-              is_demo: false,
-              version: 1,
-              updated_at: new Date().toISOString(),
-            },
-            ...prev.expeditions,
-          ],
-        }),
-      });
+    try {
+      if (editingId) {
+        const existing = data.expeditions.find((x) => x.id === editingId);
+        await mutateOrQueue({
+          entityType: "expedition",
+          entityId: editingId,
+          operation: "UPDATE",
+          baseVersion: existing?.version,
+          summary: `Update expedition ${existing?.code}`,
+          apiPath: `/api/expeditions/${editingId}`,
+          method: "PATCH",
+          payload: {
+            title,
+            destination_station_id: stationId ? Number(stationId) : null,
+            vessel_name: vesselName,
+            status,
+            objectives,
+          },
+          onSuccessUpdate: (prev, res) => ({
+            ...prev,
+            expeditions: prev.expeditions.map((x) =>
+              x.id === editingId ? { ...x, ...res.expedition, station_name: stObj?.name } : x
+            ),
+          }),
+          optimisticUpdate: (prev) => ({
+            ...prev,
+            expeditions: prev.expeditions.map((x) =>
+              x.id === editingId
+                ? { ...x, title, vessel_name: vesselName, status, objectives, station_name: stObj?.name }
+                : x
+            ),
+          }),
+        });
+      } else {
+        const tempCode = `EXP-${Date.now().toString().slice(-5)}`;
+        const defaultMilestones: Milestone[] = [
+          { id: "m1", title: "Staging & Cargo Consolidation", target_date: departureDate, completed: false },
+          { id: "m2", title: "Polar Station Arrival", target_date: arrivalDate, completed: false },
+        ];
+        await mutateOrQueue({
+          entityType: "expedition",
+          operation: "CREATE",
+          summary: `Create expedition ${title}`,
+          apiPath: "/api/expeditions",
+          method: "POST",
+          payload: {
+            code: tempCode,
+            title,
+            polar_region: polarRegion,
+            destination_station_id: stationId ? Number(stationId) : null,
+            vessel_name: vesselName,
+            departure_date: departureDate,
+            arrival_date: arrivalDate,
+            status,
+            objectives,
+            milestones_json: defaultMilestones,
+          },
+          onSuccessUpdate: (prev, res) => ({
+            ...prev,
+            expeditions: [{ ...res.expedition, station_name: stObj?.name || "" }, ...prev.expeditions],
+          }),
+          optimisticUpdate: (prev) => ({
+            ...prev,
+            expeditions: [
+              {
+                id: -Date.now(),
+                code: tempCode,
+                title,
+                polar_region: polarRegion,
+                destination_station_id: stationId ? Number(stationId) : null,
+                station_name: stObj?.name || "",
+                vessel_name: vesselName,
+                departure_date: departureDate,
+                arrival_date: arrivalDate,
+                status,
+                objectives,
+                milestones_json: defaultMilestones,
+                is_demo: false,
+                version: 1,
+                updated_at: new Date().toISOString(),
+              },
+              ...prev.expeditions,
+            ],
+          }),
+        });
+      }
+      setShowForm(false);
+    } finally {
+      setSavingExp(false);
     }
-    setShowForm(false);
   };
 
   const toggleMilestone = async (exp: Expedition, milestoneId: string) => {
@@ -223,12 +240,14 @@ export function ExpeditionsPage() {
           </p>
         </div>
         {can("expeditions:write") && (
-          <button
+          <ActionButton
+            variant="primary"
+            icon={<Plus className="h-4 w-4 text-cyan-400" />}
             onClick={openCreate}
-            className="flex items-center gap-2 rounded-xl bg-[#0A192F] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#132B4D]"
+            className="rounded-xl px-4 py-2.5 text-xs"
           >
-            <Plus className="h-4 w-4 text-cyan-400" /> New Expedition
-          </button>
+            New Expedition
+          </ActionButton>
         )}
       </div>
 
@@ -523,12 +542,15 @@ export function ExpeditionsPage() {
               >
                 Cancel
               </button>
-              <button
+              <ActionButton
                 type="submit"
-                className="rounded-lg bg-[#0A192F] px-4 py-2 text-xs font-semibold text-white"
+                variant="primary"
+                loading={savingExp}
+                loadingLabel="Saving..."
+                className="rounded-lg px-4 py-2 text-xs"
               >
                 Save Expedition
-              </button>
+              </ActionButton>
             </div>
           </form>
         </div>

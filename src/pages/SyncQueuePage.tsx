@@ -1,6 +1,7 @@
 import React from "react";
 import { AlertTriangle, CheckCircle2, CloudOff, Database, RefreshCw, Wifi } from "lucide-react";
 import { useAuroraData } from "../context/AuroraDataContext";
+import { ActionButton } from "../components/ActionButton";
 
 export function SyncQueuePage() {
   const {
@@ -39,14 +40,17 @@ export function SyncQueuePage() {
             {simulatedOffline ? <Wifi className="h-4 w-4" /> : <CloudOff className="h-4 w-4" />}
             {simulatedOffline ? "Restore Connectivity" : "Simulate Polar Blackout"}
           </button>
-          <button
+          <ActionButton
+            variant="primary"
             onClick={syncNow}
-            disabled={!isOnline || syncing}
-            className="flex items-center gap-2 rounded-xl bg-[#0A192F] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
+            disabled={!isOnline}
+            loading={syncing}
+            loadingLabel="Syncing..."
+            icon={<RefreshCw className="h-4 w-4" />}
+            className="rounded-xl px-4 py-2 text-xs"
           >
-            <RefreshCw className={`h-4 w-4 ${syncing ? "animate-spin" : ""}`} />
             Sync Queue Now ({queue.length})
-          </button>
+          </ActionButton>
         </div>
       </div>
 

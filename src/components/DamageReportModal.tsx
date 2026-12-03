@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { AlertTriangle, Camera, Trash2, X } from "lucide-react";
+import { ActionButton } from "./ActionButton";
 
 export interface EvidenceDraft {
   file_name: string;
@@ -258,13 +259,15 @@ export function DamageReportModal({
           >
             Cancel
           </button>
-          <button
+          <ActionButton
             type="submit"
-            disabled={submitting}
-            className="rounded-lg bg-orange-600 px-4 py-2 text-xs font-bold text-white hover:bg-orange-700 disabled:opacity-60"
+            variant="warning"
+            loading={submitting}
+            loadingLabel="Submitting Report..."
+            className="rounded-lg px-4 py-2 text-xs font-bold"
           >
-            {submitting ? "Submitting..." : "Submit Damage Report & Alert"}
-          </button>
+            Submit Damage Report &amp; Alert
+          </ActionButton>
         </div>
       </form>
     </div>

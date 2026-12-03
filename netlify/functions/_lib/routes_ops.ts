@@ -5,6 +5,13 @@ import { logAudit } from "./auth";
 import { jsonError, jsonOk, parseJsonBody, requireFields, toNumber } from "./http";
 import { hasPermission } from "./permissions";
 
+export function toIsoOrNull(val: unknown): string | null {
+  if (val === undefined || val === null || val === "") return null;
+  if (val instanceof Date) return Number.isNaN(val.getTime()) ? null : val.toISOString();
+  const parsed = new Date(String(val));
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+
 function maskPersonnelRow(row: Record<string, unknown>, canViewSensitive: boolean) {
   if (canViewSensitive) return row;
   return {
@@ -356,9 +363,9 @@ export async function handleCargo(req: Request, user: AuthUser, idOrCode?: strin
         status = ${nextStatus},
         notes = ${body.notes !== undefined ? String(body.notes) : String(cur.notes || "")},
         shipment_id = ${body.shipment_id !== undefined ? (body.shipment_id ? Number(body.shipment_id) : null) : (cur.shipment_id as number | null)},
-        dispatched_at = ${dispatchedAt ? String(dispatchedAt) : null},
-        arrived_at = ${arrivedAt ? String(arrivedAt) : null},
-        received_at = ${receivedAt ? String(receivedAt) : null},
+        dispatched_at = ${toIsoOrNull(dispatchedAt)},
+        arrived_at = ${toIsoOrNull(arrivedAt)},
+        received_at = ${toIsoOrNull(receivedAt)},
         history_json = ${JSON.stringify(history)}::jsonb,
         version = version + 1,
         updated_at = NOW()
@@ -723,25 +730,176 @@ export async function handlePersonnel(req: Request, user: AuthUser, id?: number)
   }
 
   if (req.method === "PATCH" && id) {
-    const existing = await db.sql<Record<string, unknown>>`SELECT * FROM expedition_members WHERE id = ${id} LIMIT 1`;
-    if (existing.length === 0) return jsonError("Personnel record not found", 404);
-    const cur = existing[0];
-    const nextStatus = String(body.status || cur.status);
-    const checkinAt = nextStatus === "Checked In" ? new Date().toISOString() : cur.checkin_at;
-    const checkoutAt = nextStatus === "Checked Out" || nextStatus === "Returned" ? new Date().toISOString() : cur.checkout_at;
-    const rows = await db.sql`
-      UPDATE expedition_members
-      SET status = ${nextStatus},
-          assigned_station_id = ${body.assigned_station_id !== undefined ? (body.assigned_station_id ? Number(body.assigned_station_id) : null) : (cur.assigned_station_id as number | null)},
-          checkin_at = ${checkinAt ? String(checkinAt) : null},
-          checkout_at = ${checkoutAt ? String(checkoutAt) : null},
-          version = version + 1,
-          updated_at = NOW()
-      WHERE id = ${id}
-      RETURNING *
-    `;
-    await logAudit({ user, action: "PERSONNEL_UPDATED", entityType: "personnel", entityId: String(cur.personnel_code), details: { status: nextStatus } });
-    return jsonOk({ member: maskPersonnelRow(rows[0] as Record<string, unknown>, canSensitive) });
+    const nextStatus = body.status !== undefined ? String(body.status) : undefined;
+    const allowedStatuses = new Set(["Assigned", "Checked In", "In Field", "Checked Out", "Returned"]);
+    if (nextStatus && !allowedStatuses.has(nextStatus)) {
+      return jsonError("Invalid personnel status value", 400);
+    }
+
+    const client = await db.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const curRes = await client.query("SELECT * FROM expedition_members WHERE id = $1 FOR UPDATE", [id]);
+      if (curRes.rows.length === 0) {
+        await client.query("ROLLBACK");
+        return jsonError("Personnel record not found", 404);
+      }
+      const cur = curRes.rows[0];
+
+      // Optimistic concurrency check
+      if (body.version !== undefined && Number(body.version) !== Number(cur.version)) {
+        await client.query("ROLLBACK");
+        return jsonError(
+          "Personnel record was updated by another operator. Please refresh and try again.",
+          409
+        );
+      }
+
+      const targetStatus = nextStatus || String(cur.status);
+
+      // Validate Check-In / Check-Out transitions
+      if (targetStatus === "Checked In" && cur.status === "Checked In") {
+        await client.query("ROLLBACK");
+        return jsonError(`${cur.personnel_name} is already Checked In.`, 400);
+      }
+      if (
+        targetStatus === "Checked Out" &&
+        cur.status !== "Checked In" &&
+        cur.status !== "In Field"
+      ) {
+        await client.query("ROLLBACK");
+        return jsonError(
+          `${cur.personnel_name} cannot be checked out because current status is '${cur.status}'. Only Checked In or In Field personnel can be checked out.`,
+          400
+        );
+      }
+
+      const prevStationId: number | null = cur.assigned_station_id ? Number(cur.assigned_station_id) : null;
+      const nextStationId: number | null =
+        body.assigned_station_id !== undefined
+          ? body.assigned_station_id
+            ? Number(body.assigned_station_id)
+            : null
+          : prevStationId;
+
+      const checkinIso =
+        targetStatus === "Checked In"
+          ? new Date().toISOString()
+          : toIsoOrNull(cur.checkin_at);
+      const checkoutIso =
+        targetStatus === "Checked Out" || targetStatus === "Returned"
+          ? new Date().toISOString()
+          : toIsoOrNull(cur.checkout_at);
+
+      const updRes = await client.query(
+        `UPDATE expedition_members
+         SET status = $1,
+             assigned_station_id = $2,
+             checkin_at = $3::timestamptz,
+             checkout_at = $4::timestamptz,
+             last_updated_by = $5,
+             version = version + 1,
+             updated_at = NOW()
+         WHERE id = $6
+         RETURNING *`,
+        [targetStatus, nextStationId, checkinIso, checkoutIso, user.username, id]
+      );
+
+      // Recompute station occupancy for affected station(s)
+      const stationIdsToSync = Array.from(
+        new Set([prevStationId, nextStationId].filter((s): s is number => s !== null))
+      );
+      for (const sId of stationIdsToSync) {
+        await client.query(
+          `UPDATE stations s
+           SET current_occupancy = (
+             SELECT COUNT(*)::int FROM expedition_members
+             WHERE assigned_station_id = $1 AND status IN ('Checked In', 'In Field')
+           ),
+           updated_at = NOW()
+           WHERE s.id = $1`,
+          [sId]
+        );
+      }
+
+      // Look up station & expedition names for complete response
+      const enrichedRes = await client.query(
+        `SELECT m.*, e.title AS expedition_title, s.name AS station_name
+         FROM expedition_members m
+         LEFT JOIN expeditions e ON e.id = m.expedition_id
+         LEFT JOIN stations s ON s.id = m.assigned_station_id
+         WHERE m.id = $1`,
+        [id]
+      );
+      const enrichedMember = enrichedRes.rows[0] || updRes.rows[0];
+      const stationLabel = String(enrichedMember.station_name || "Assigned Polar Station");
+
+      // Record personnel movement event for Check In / Check Out
+      let movementRow: Record<string, unknown> | null = null;
+      if (targetStatus === "Checked In" || targetStatus === "Checked Out") {
+        const isOut = targetStatus === "Checked Out";
+        const movCode = `MOV-${isOut ? "CO" : "CI"}-${Date.now().toString().slice(-5)}`;
+        const nowIso = new Date().toISOString();
+        const movRes = await client.query(
+          `INSERT INTO personnel_movements (
+             movement_code, expedition_member_id, personnel_name, from_location, to_location,
+             station_id, purpose, departure_time, expected_return, actual_return, status,
+             last_reported_location, location_source, last_checkin_at, notes, is_demo
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::timestamptz, $9::timestamptz, $10::timestamptz, $11, $12, 'Base Radio Log', NOW(), $13, FALSE)
+           RETURNING *`,
+          [
+            movCode,
+            id,
+            String(cur.personnel_name),
+            isOut ? stationLabel : "Transit / Field Inbound",
+            isOut ? String(body.destination || "Off-Station / Transit") : stationLabel,
+            nextStationId,
+            isOut ? "Station Check-Out" : "Station Check-In",
+            nowIso,
+            nowIso,
+            isOut ? null : nowIso,
+            isOut ? "Departed" : "Returned",
+            isOut ? String(body.destination || "Departed Station") : stationLabel,
+            `${isOut ? "Checked out" : "Checked in"} by ${user.username}`,
+          ]
+        );
+        movementRow = { ...movRes.rows[0], station_name: enrichedMember.station_name || null };
+      }
+
+      const stationsRes = await client.query("SELECT * FROM stations ORDER BY id ASC");
+
+      await client.query("COMMIT");
+
+      await logAudit({
+        user,
+        action:
+          targetStatus === "Checked Out"
+            ? "PERSONNEL_CHECK_OUT"
+            : targetStatus === "Checked In"
+              ? "PERSONNEL_CHECK_IN"
+              : "PERSONNEL_UPDATED",
+        entityType: "personnel",
+        entityId: String(cur.personnel_code),
+        details: {
+          previousStatus: cur.status,
+          status: targetStatus,
+          stationId: nextStationId,
+          recordedBy: user.username,
+        },
+      });
+
+      return jsonOk({
+        member: maskPersonnelRow(enrichedMember as Record<string, unknown>, canSensitive),
+        stations: stationsRes.rows,
+        movement: movementRow,
+      });
+    } catch (err) {
+      await client.query("ROLLBACK");
+      console.error("Personnel update transaction failed:", err);
+      return jsonError("Unable to update personnel check-in/out status. Please try again.", 500);
+    } finally {
+      client.release();
+    }
   }
   return jsonError("Method not allowed", 405);
 }
@@ -806,7 +964,7 @@ export async function handleMovements(req: Request, user: AuthUser, id?: number)
         location_source = ${body.location_source !== undefined ? String(body.location_source) : String(cur.location_source || "Manual Check-in")},
         latitude = ${body.latitude !== undefined ? (body.latitude !== null ? Number(body.latitude) : null) : (cur.latitude as number | null)},
         longitude = ${body.longitude !== undefined ? (body.longitude !== null ? Number(body.longitude) : null) : (cur.longitude as number | null)},
-        actual_return = ${actualReturn ? String(actualReturn) : null},
+        actual_return = ${toIsoOrNull(actualReturn)},
         last_checkin_at = NOW(),
         notes = ${body.notes !== undefined ? String(body.notes) : String(cur.notes || "")},
         version = version + 1,
@@ -889,9 +1047,9 @@ export async function handleIncidents(req: Request, user: AuthUser, id?: number)
       SET
         status = ${nextStatus},
         assigned_responder = ${body.assigned_responder !== undefined ? String(body.assigned_responder) : String(cur.assigned_responder || "")},
-        acknowledged_at = ${ackAt ? String(ackAt) : null},
+        acknowledged_at = ${toIsoOrNull(ackAt)},
         acknowledged_by = ${ackBy ? String(ackBy) : null},
-        resolved_at = ${resolvedAt ? String(resolvedAt) : null},
+        resolved_at = ${toIsoOrNull(resolvedAt)},
         resolution_notes = ${body.resolution_notes !== undefined ? String(body.resolution_notes) : String(cur.resolution_notes || "")},
         version = version + 1,
         updated_at = NOW()
@@ -966,8 +1124,8 @@ export async function handleShipments(req: Request, user: AuthUser, id?: number)
       SET
         status = ${nextStatus},
         delay_reason = ${body.delay_reason !== undefined ? (body.delay_reason ? String(body.delay_reason) : null) : (cur.delay_reason as string | null)},
-        actual_departure = ${actualDep ? String(actualDep) : null},
-        actual_arrival = ${actualArr ? String(actualArr) : null},
+        actual_departure = ${toIsoOrNull(actualDep)},
+        actual_arrival = ${toIsoOrNull(actualArr)},
         delivery_confirmed_by = ${confirmedBy ? String(confirmedBy) : null},
         version = version + 1,
         updated_at = NOW()

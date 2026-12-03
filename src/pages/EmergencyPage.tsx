@@ -5,12 +5,15 @@ import { useAuroraData } from "../context/AuroraDataContext";
 import { useAuth } from "../context/AuthContext";
 import type { EmergencyIncident } from "../types/aurora";
 import { apiFetch } from "../lib/apiClient";
+import { ActionButton } from "../components/ActionButton";
 
 export function EmergencyPage() {
-  const { data, mutateOrQueue, refreshData, notify } = useAuroraData();
+  const { data, mutateOrQueue, patchSnapshot, notify } = useAuroraData();
   const { can, user } = useAuth();
   const [searchParams] = useSearchParams();
   const [showCreate, setShowCreate] = useState(false);
+  const [submittingSos, setSubmittingSos] = useState(false);
+  const [busyIncId, setBusyIncId] = useState<number | null>(null);
   const [resolveTarget, setResolveTarget] = useState<EmergencyIncident | null>(null);
   const [resolutionNotes, setResolutionNotes] = useState("");
 
@@ -32,58 +35,70 @@ export function EmergencyPage() {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSubmittingSos(true);
     const stObj = data.stations.find((s) => s.id === Number(stationId));
     const code = `INC-${Date.now().toString().slice(-6)}`;
-    await mutateOrQueue({
-      entityType: "incident",
-      operation: "CREATE",
-      summary: `Emergency ${severity}: ${title}`,
-      apiPath: "/api/incidents",
-      method: "POST",
-      payload: {
-        title,
-        severity,
-        incident_type: incType,
-        station_id: stationId ? Number(stationId) : null,
-        location_detail: locationDetail,
-        latitude: stObj?.latitude ?? null,
-        longitude: stObj?.longitude ?? null,
-        personnel_involved: involved,
-      },
-      optimisticUpdate: (prev) => ({
-        ...prev,
-        incidents: [
-          {
-            id: -Date.now(),
-            incident_code: code,
-            title,
-            severity,
-            incident_type: incType,
-            station_id: stationId ? Number(stationId) : null,
-            station_name: stObj?.name || "",
-            location_detail: locationDetail,
-            latitude: stObj?.latitude ?? null,
-            longitude: stObj?.longitude ?? null,
-            personnel_involved: involved,
-            reported_by: user?.username || "field",
-            assigned_responder: "Station Safety Team",
-            status: "Open",
-            acknowledged_at: null,
-            acknowledged_by: null,
-            resolved_at: null,
-            resolution_notes: "",
-            is_demo: false,
-            version: 1,
-            updated_at: new Date().toISOString(),
-          },
-          ...prev.incidents,
-        ],
-      }),
-    });
-    setShowCreate(false);
-    setTitle("");
-    setLocationDetail("");
-    setInvolved("");
+    try {
+      await mutateOrQueue({
+        entityType: "incident",
+        operation: "CREATE",
+        summary: `Emergency ${severity}: ${title}`,
+        apiPath: "/api/incidents",
+        method: "POST",
+        payload: {
+          title,
+          severity,
+          incident_type: incType,
+          station_id: stationId ? Number(stationId) : null,
+          location_detail: locationDetail,
+          latitude: stObj?.latitude ?? null,
+          longitude: stObj?.longitude ?? null,
+          personnel_involved: involved,
+        },
+        onSuccessUpdate: (prev, res) => ({
+          ...prev,
+          incidents: [{ ...res.incident, station_name: stObj?.name || "" }, ...prev.incidents],
+        }),
+        optimisticUpdate: (prev) => ({
+          ...prev,
+          incidents: [
+            {
+              id: -Date.now(),
+              incident_code: code,
+              title,
+              severity,
+              incident_type: incType,
+              station_id: stationId ? Number(stationId) : null,
+              station_name: stObj?.name || "",
+              location_detail: locationDetail,
+              latitude: stObj?.latitude ?? null,
+              longitude: stObj?.longitude ?? null,
+              personnel_involved: involved,
+              reported_by: user?.username || "field",
+              assigned_responder: "Station Safety Team",
+              status: "Open",
+              acknowledged_at: null,
+              acknowledged_by: null,
+              resolved_at: null,
+              resolution_notes: "",
+              is_demo: false,
+              version: 1,
+              updated_at: new Date().toISOString(),
+            },
+            ...prev.incidents,
+          ],
+        }),
+      });
+      notify(`Emergency alert ${severity} recorded`, "success");
+      setShowCreate(false);
+      setTitle("");
+      setLocationDetail("");
+      setInvolved("");
+    } catch (err: any) {
+      notify(err?.message || "Failed to broadcast emergency alert", "error");
+    } finally {
+      setSubmittingSos(false);
+    }
   };
 
   const transitionIncident = async (
@@ -91,8 +106,9 @@ export function EmergencyPage() {
     status: EmergencyIncident["status"],
     notes?: string
   ) => {
+    setBusyIncId(inc.id);
     try {
-      await apiFetch(`/api/incidents/${inc.id}`, {
+      const res = await apiFetch<{ incident: EmergencyIncident }>(`/api/incidents/${inc.id}`, {
         method: "PATCH",
         body: JSON.stringify({
           status,
@@ -100,8 +116,13 @@ export function EmergencyPage() {
           resolution_notes: notes ?? inc.resolution_notes,
         }),
       });
+      patchSnapshot((prev) => ({
+        ...prev,
+        incidents: prev.incidents.map((x) =>
+          x.id === inc.id ? { ...x, ...res.incident } : x
+        ),
+      }));
       notify(`Incident ${inc.incident_code} → ${status}`, "success");
-      await refreshData();
     } catch {
       // fallback to offline queue if network unavailable
       await mutateOrQueue({
@@ -120,6 +141,8 @@ export function EmergencyPage() {
           ),
         }),
       });
+    } finally {
+      setBusyIncId(null);
     }
   };
 
@@ -136,28 +159,32 @@ export function EmergencyPage() {
         </div>
         {can("emergency:write") && (
           <div className="flex gap-2">
-            <button
+            <ActionButton
+              variant="danger"
+              icon={<AlertOctagon className="h-4 w-4" />}
               onClick={() => {
                 setSeverity("Critical");
                 setIncType("Emergency SOS / Distress");
                 setStationId(String(data.stations[0]?.id || ""));
                 setShowCreate(true);
               }}
-              className="flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-red-700"
+              className="rounded-xl px-4 py-2.5 text-xs font-bold shadow-sm"
             >
-              <AlertOctagon className="h-4 w-4" /> Trigger Emergency SOS
-            </button>
-            <button
+              Trigger Emergency SOS
+            </ActionButton>
+            <ActionButton
+              variant="primary"
+              icon={<Plus className="h-4 w-4 text-cyan-400" />}
               onClick={() => {
                 setSeverity("Medium");
                 setIncType("Operational Incident");
                 setStationId(String(data.stations[0]?.id || ""));
                 setShowCreate(true);
               }}
-              className="flex items-center gap-2 rounded-xl bg-[#0A192F] px-4 py-2.5 text-xs font-semibold text-white"
+              className="rounded-xl px-4 py-2.5 text-xs"
             >
-              <Plus className="h-4 w-4 text-cyan-400" /> Log Incident
-            </button>
+              Log Incident
+            </ActionButton>
           </div>
         )}
       </div>
@@ -213,30 +240,39 @@ export function EmergencyPage() {
               {can("emergency:respond") && inc.status !== "Resolved" && (
                 <div className="flex flex-wrap gap-2">
                   {inc.status === "Open" && (
-                    <button
+                    <ActionButton
+                      variant="warning"
+                      loading={busyIncId === inc.id}
+                      loadingLabel="Acknowledging..."
                       onClick={() => transitionIncident(inc, "Acknowledged")}
-                      className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
+                      className="rounded-lg px-3 py-1.5 text-xs"
                     >
                       Acknowledge
-                    </button>
+                    </ActionButton>
                   )}
                   {(inc.status === "Open" || inc.status === "Acknowledged") && (
-                    <button
+                    <ActionButton
+                      variant="cyan"
+                      loading={busyIncId === inc.id}
+                      loadingLabel="Dispatching..."
                       onClick={() => transitionIncident(inc, "Responding")}
-                      className="rounded-lg bg-cyan-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-cyan-700"
+                      className="rounded-lg px-3 py-1.5 text-xs"
                     >
                       Dispatch Response
-                    </button>
+                    </ActionButton>
                   )}
-                  <button
+                  <ActionButton
+                    variant="success"
+                    disabled={busyIncId === inc.id}
+                    icon={<CheckCircle2 className="h-3.5 w-3.5" />}
                     onClick={() => {
                       setResolveTarget(inc);
                       setResolutionNotes(inc.resolution_notes || "Situation stabilized and verified.");
                     }}
-                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                    className="rounded-lg px-3 py-1.5 text-xs"
                   >
-                    <CheckCircle2 className="h-3.5 w-3.5" /> Resolve
-                  </button>
+                    Resolve
+                  </ActionButton>
                 </div>
               )}
             </div>
@@ -270,7 +306,9 @@ export function EmergencyPage() {
             <input placeholder="Personnel Involved" value={involved} onChange={(e) => setInvolved(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setShowCreate(false)} className="rounded-lg border px-4 py-2 text-xs">Cancel</button>
-              <button type="submit" className="rounded-lg bg-red-600 px-4 py-2 text-xs font-bold text-white">Broadcast Alert (Offline-Safe)</button>
+              <ActionButton type="submit" variant="danger" loading={submittingSos} loadingLabel="Submitting SOS..." className="rounded-lg px-4 py-2 text-xs font-bold">
+                Broadcast Alert (Offline-Safe)
+              </ActionButton>
             </div>
           </form>
         </div>

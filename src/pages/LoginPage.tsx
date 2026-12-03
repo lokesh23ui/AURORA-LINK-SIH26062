@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Compass, KeyRound, Lock, ShieldCheck, User } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
+import { ActionButton } from "../components/ActionButton";
 
 const DEMO_ACCOUNTS = [
   { role: "Super Administrator", username: "cmd.arjun", station: "NCPOR Goa HQ" },
@@ -144,14 +145,16 @@ export function LoginPage() {
               </div>
             </div>
 
-            <button
+            <ActionButton
               type="submit"
-              disabled={submitting}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0A192F] py-3 text-sm font-semibold text-white transition hover:bg-[#132B4D] disabled:opacity-60"
+              variant="primary"
+              loading={submitting}
+              loadingLabel="Authenticating..."
+              icon={<Compass className="h-4 w-4 text-cyan-400" />}
+              className="w-full rounded-xl py-3 text-sm"
             >
-              <Compass className="h-4 w-4 text-cyan-400" />
-              {submitting ? "Authenticating..." : "Launch Command Session"}
-            </button>
+              Launch Command Session
+            </ActionButton>
           </form>
 
           {/* Synthetic Demo Directory */}

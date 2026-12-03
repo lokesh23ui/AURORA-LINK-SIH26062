@@ -226,11 +226,13 @@ export function DashboardPage() {
                   <div className="text-[11px] text-slate-500">{st.weather_summary}</div>
                 </div>
                 <div className="rounded-xl bg-slate-50 p-2.5">
-                  <div className="text-slate-400">Comms &amp; Capacity</div>
+                  <div className="text-slate-400">Comms &amp; Occupancy</div>
                   <div className="mt-1 text-xs font-semibold text-slate-800">
                     {st.comms_status}
                   </div>
-                  <div className="text-[11px] text-slate-500">Cap: {st.capacity_personnel} pax</div>
+                  <div className="text-[11px] text-slate-500">
+                    Occupancy: {st.current_occupancy ?? 0} / {st.capacity_personnel} pax
+                  </div>
                 </div>
               </div>
             </div>

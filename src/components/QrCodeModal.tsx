@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import QRCode from "qrcode";
 import jsPDF from "jspdf";
 import { Download, FileText, Printer, RefreshCw, X } from "lucide-react";
+import { ActionButton } from "./ActionButton";
 
 interface QrCodeModalProps {
   code: string;
@@ -237,34 +238,40 @@ export function QrCodeModal({
         </div>
 
         <div className="no-print mt-4 flex flex-wrap gap-2">
-          <button
+          <ActionButton
+            variant="primary"
             onClick={handleDownloadPng}
-            className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#0A192F] px-3 py-2.5 text-xs font-semibold text-white hover:bg-[#132B4D]"
+            icon={<Download className="h-4 w-4" />}
+            className="flex-1 rounded-lg px-3 py-2.5 text-xs"
           >
-            <Download className="h-4 w-4" /> Download Label PNG
-          </button>
-          <button
+            Download Label PNG
+          </ActionButton>
+          <ActionButton
+            variant="cyan"
             onClick={handleDownloadPdf}
-            className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-cyan-600 px-3 py-2.5 text-xs font-semibold text-white hover:bg-cyan-700"
+            icon={<FileText className="h-4 w-4" />}
+            className="flex-1 rounded-lg px-3 py-2.5 text-xs"
           >
-            <FileText className="h-4 w-4" /> Download Label PDF
-          </button>
+            Download Label PDF
+          </ActionButton>
           <button
             onClick={() => window.print()}
             className="flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
             <Printer className="h-4 w-4" /> Print
           </button>
-          <button
+          <ActionButton
+            variant="outline"
             onClick={() => {
               setLabelVersion((v) => v + 1);
               renderQr();
             }}
-            className="flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 px-3 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            icon={<RefreshCw className="h-4 w-4" />}
+            className="rounded-lg px-3 py-2.5 text-xs"
             title="Regenerate label graphic while preserving tracking token"
           >
-            <RefreshCw className="h-4 w-4" /> Regenerate
-          </button>
+            Regenerate
+          </ActionButton>
         </div>
       </div>
     </div>

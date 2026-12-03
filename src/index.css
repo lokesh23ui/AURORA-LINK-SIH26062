@@ -25,6 +25,30 @@
   font-family: 'Inter', system-ui, sans-serif;
 }
 
+@keyframes auroraFadeSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.aurora-toast-enter {
+  animation: auroraFadeSlideIn 180ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aurora-toast-enter,
+  .aurora-action-btn {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+}
+
 @media print {
   .no-print {
     display: none !important;

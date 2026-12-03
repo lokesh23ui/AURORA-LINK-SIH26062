@@ -26,6 +26,7 @@ import {
 import { useAuth } from "../context/AuthContext";
 import { useAuroraData } from "../context/AuroraDataContext";
 import { apiFetch } from "../lib/apiClient";
+import { ActionButton } from "./ActionButton";
 
 export function Layout() {
   const { user, logout, can } = useAuth();
@@ -209,12 +210,14 @@ export function Layout() {
               <div className="mt-0.5 text-[10px] text-slate-400">{user.stationName}</div>
             )}
           </div>
-          <button
+          <ActionButton
+            variant="outline"
             onClick={handleLogout}
-            className="mt-2.5 flex w-full items-center justify-center gap-2 rounded-lg border border-slate-700 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white"
+            icon={<LogOut className="h-3.5 w-3.5" />}
+            className="mt-2.5 w-full rounded-lg border-slate-700 bg-transparent px-3 py-2 text-xs text-slate-300 hover:bg-slate-800 hover:text-white"
           >
-            <LogOut className="h-3.5 w-3.5" /> Sign Out
-          </button>
+            Sign Out
+          </ActionButton>
         </div>
       </aside>
 
@@ -277,26 +280,22 @@ export function Layout() {
 
           <div className="flex items-center gap-2">
             {/* Sync Now / Queue Pill */}
-            <button
+            <ActionButton
+              variant="outline"
               onClick={() => (pendingQueueCount > 0 && isOnline ? syncNow() : navigate("/sync"))}
-              disabled={syncing}
-              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              loading={syncing}
+              loadingLabel="Syncing..."
+              icon={<RefreshCw className="h-3.5 w-3.5" />}
+              className={`rounded-lg px-3 py-1.5 text-xs ${
                 conflictCount > 0
-                  ? "bg-red-100 text-red-800 hover:bg-red-200"
+                  ? "border-red-300 bg-red-100 text-red-800 hover:bg-red-200"
                   : pendingQueueCount > 0
-                    ? "bg-amber-100 text-amber-900 hover:bg-amber-200"
-                    : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                    ? "border-amber-300 bg-amber-100 text-amber-900 hover:bg-amber-200"
+                    : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
               }`}
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
-              <span>
-                {syncing
-                  ? "Syncing..."
-                  : pendingQueueCount > 0
-                    ? `Sync Queue (${pendingQueueCount})`
-                    : "Synced"}
-              </span>
-            </button>
+              {pendingQueueCount > 0 ? `Sync Queue (${pendingQueueCount})` : "Synced"}
+            </ActionButton>
 
             {/* PWA Install Button */}
             {installPrompt && (
@@ -310,12 +309,14 @@ export function Layout() {
 
             {/* Quick SOS Button */}
             {can("emergency:write") && (
-              <button
+              <ActionButton
+                variant="danger"
                 onClick={() => navigate("/emergency?sos=1")}
-                className="flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-red-700"
+                icon={<AlertTriangle className="h-3.5 w-3.5" />}
+                className="rounded-lg px-3 py-1.5 text-xs font-bold shadow-xs"
               >
-                <AlertTriangle className="h-3.5 w-3.5" /> SOS
-              </button>
+                SOS
+              </ActionButton>
             )}
 
             {/* Notifications */}
@@ -381,7 +382,7 @@ export function Layout() {
 
         {/* Toast Notification */}
         {toast && (
-          <div className="fixed top-16 right-4 z-50 max-w-sm rounded-xl border border-slate-200 bg-[#0A192F] px-4 py-3 text-sm text-white shadow-2xl">
+          <div className="aurora-toast-enter fixed top-16 right-4 z-50 max-w-sm rounded-xl border border-slate-200 bg-[#0A192F] px-4 py-3 text-sm text-white shadow-2xl">
             <div className="flex items-center gap-2">
               <span
                 className={`h-2.5 w-2.5 rounded-full ${

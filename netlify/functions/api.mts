@@ -186,8 +186,7 @@ export default async (req: Request, context: Context): Promise<Response> => {
     return jsonError(`Route not found: ${req.method} ${path}`, 404);
   } catch (err: unknown) {
     console.error("API unhandled error:", err);
-    const msg = err instanceof Error ? err.message : "Internal Server Error";
-    return jsonError(msg, 500);
+    return jsonError("An unexpected server error occurred while processing the request.", 500);
   }
 };
 

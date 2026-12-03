@@ -27,6 +27,7 @@ interface AuroraDataContextValue {
   syncing: boolean;
   toast: { id: string; text: string; type: "info" | "success" | "warning" | "error" } | null;
   notify: (text: string, type?: "info" | "success" | "warning" | "error") => void;
+  patchSnapshot: (updater: (prev: BootstrapSnapshot) => BootstrapSnapshot) => void;
   refreshData: () => Promise<void>;
   syncNow: () => Promise<void>;
   resolveConflict: (clientMutationId: string, resolution: "keep_server" | "force_client") => Promise<void>;
@@ -40,6 +41,7 @@ interface AuroraDataContextValue {
     method: "POST" | "PATCH";
     payload: Record<string, unknown>;
     optimisticUpdate: (prev: BootstrapSnapshot) => BootstrapSnapshot;
+    onSuccessUpdate?: (prev: BootstrapSnapshot, response: any) => BootstrapSnapshot;
   }) => Promise<{ queued: boolean; response?: any }>;
 }
 
@@ -98,6 +100,14 @@ export function AuroraDataProvider({ children }: { children: React.ReactNode }) 
     setTimeout(() => {
       setToast((cur) => (cur?.id === id ? null : cur));
     }, 5000);
+  }, []);
+
+  const patchSnapshot = useCallback((updater: (prev: BootstrapSnapshot) => BootstrapSnapshot) => {
+    setData((prev) => {
+      const next = updater(prev);
+      saveSnapshot(next).catch(() => {});
+      return next;
+    });
   }, []);
 
   const refreshData = useCallback(async () => {
@@ -280,6 +290,7 @@ export function AuroraDataProvider({ children }: { children: React.ReactNode }) 
       method,
       payload,
       optimisticUpdate,
+      onSuccessUpdate,
     }) => {
       if (isOnlineRef.current) {
         try {
@@ -287,7 +298,10 @@ export function AuroraDataProvider({ children }: { children: React.ReactNode }) 
             method,
             body: JSON.stringify(payload),
           });
-          await refreshData();
+          // Apply surgical state update immediately without redundant full /api/bootstrap round-trip
+          patchSnapshot((prev) =>
+            onSuccessUpdate ? onSuccessUpdate(prev, res) : optimisticUpdate(prev)
+          );
           return { queued: false, response: res };
         } catch (err) {
           if (!(err instanceof ApiError) || !err.isNetworkError) {
@@ -369,6 +383,7 @@ export function AuroraDataProvider({ children }: { children: React.ReactNode }) 
         syncing,
         toast,
         notify,
+        patchSnapshot,
         refreshData,
         syncNow,
         resolveConflict,

@@ -4,12 +4,15 @@ import { useAuroraData } from "../context/AuroraDataContext";
 import { useAuth } from "../context/AuthContext";
 import { PolarMap } from "../components/PolarMap";
 import { apiFetch } from "../lib/apiClient";
+import { ActionButton } from "../components/ActionButton";
 import type { Shipment } from "../types/aurora";
 
 export function LogisticsPage() {
-  const { data, refreshData, notify } = useAuroraData();
+  const { data, patchSnapshot, notify } = useAuroraData();
   const { can } = useAuth();
   const [showCreate, setShowCreate] = useState(false);
+  const [submittingShipment, setSubmittingShipment] = useState(false);
+  const [busyShipmentId, setBusyShipmentId] = useState<number | null>(null);
   const [delayTarget, setDelayTarget] = useState<Shipment | null>(null);
   const [delayReason, setDelayReason] = useState("");
 
@@ -23,8 +26,10 @@ export function LogisticsPage() {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSubmittingShipment(true);
     const oSt = data.stations.find((s) => s.id === Number(originId));
     const dSt = data.stations.find((s) => s.id === Number(destId));
+    const expObj = data.expeditions.find((x) => x.id === Number(expId));
     const waypoints =
       oSt && dSt
         ? [
@@ -33,7 +38,7 @@ export function LogisticsPage() {
           ]
         : [];
     try {
-      await apiFetch("/api/shipments", {
+      const res = await apiFetch<{ shipment: Shipment }>("/api/shipments", {
         method: "POST",
         body: JSON.stringify({
           expedition_id: expId ? Number(expId) : null,
@@ -46,25 +51,44 @@ export function LogisticsPage() {
           route_waypoints_json: waypoints,
         }),
       });
+      patchSnapshot((prev) => ({
+        ...prev,
+        shipments: [
+          {
+            ...res.shipment,
+            expedition_code: expObj?.code,
+            origin_name: oSt?.name,
+            destination_name: dSt?.name,
+          },
+          ...prev.shipments,
+        ],
+      }));
       notify("Shipment planned & vessel allocated", "success");
       setShowCreate(false);
       setVessel("");
-      await refreshData();
     } catch (err: any) {
       notify(err?.message || "Failed to plan shipment", "error");
+    } finally {
+      setSubmittingShipment(false);
     }
   };
 
   const updateShipment = async (id: number, status: string, reason?: string) => {
+    setBusyShipmentId(id);
     try {
-      await apiFetch(`/api/shipments/${id}`, {
+      const res = await apiFetch<{ shipment: Shipment }>(`/api/shipments/${id}`, {
         method: "PATCH",
         body: JSON.stringify({ status, delay_reason: reason }),
       });
+      patchSnapshot((prev) => ({
+        ...prev,
+        shipments: prev.shipments.map((s) => (s.id === id ? { ...s, ...res.shipment } : s)),
+      }));
       notify(`Shipment status updated to ${status}`, "success");
-      await refreshData();
     } catch (err: any) {
       notify(err?.message || "Failed to update shipment", "error");
+    } finally {
+      setBusyShipmentId(null);
     }
   };
 
@@ -162,28 +186,37 @@ export function LogisticsPage() {
               {can("logistics:write") && sh.status !== "Delivered" && (
                 <div className="mt-3 flex flex-wrap gap-2">
                   {(sh.status === "Planned" || sh.status === "Loading") && (
-                    <button
+                    <ActionButton
+                      variant="primary"
+                      loading={busyShipmentId === sh.id}
+                      loadingLabel="Dispatching..."
                       onClick={() => updateShipment(sh.id, "Dispatched")}
-                      className="rounded-lg bg-[#0A192F] px-3 py-1.5 text-xs font-semibold text-white"
+                      className="rounded-lg px-3 py-1.5 text-xs"
                     >
-                      Dispatch
-                    </button>
+                      Confirm Dispatch
+                    </ActionButton>
                   )}
-                  <button
+                  <ActionButton
+                    variant="outline"
+                    disabled={busyShipmentId === sh.id}
                     onClick={() => {
                       setDelayTarget(sh);
                       setDelayReason(sh.delay_reason || "Heavy sea ice / katabatic weather hold");
                     }}
-                    className="rounded-lg border border-amber-400 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-50"
+                    className="rounded-lg border-amber-400 px-3 py-1.5 text-xs text-amber-800 hover:bg-amber-50"
                   >
                     Flag Delay
-                  </button>
-                  <button
+                  </ActionButton>
+                  <ActionButton
+                    variant="success"
+                    loading={busyShipmentId === sh.id}
+                    loadingLabel="Confirming..."
+                    icon={<CheckCircle2 className="h-3.5 w-3.5" />}
                     onClick={() => updateShipment(sh.id, "Delivered")}
-                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white"
+                    className="rounded-lg px-3 py-1.5 text-xs"
                   >
-                    <CheckCircle2 className="h-3.5 w-3.5" /> Confirm Delivery
-                  </button>
+                    Confirm Delivery
+                  </ActionButton>
                 </div>
               )}
             </div>
@@ -224,7 +257,9 @@ export function LogisticsPage() {
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setShowCreate(false)} className="rounded-lg border px-4 py-2 text-xs">Cancel</button>
-              <button type="submit" className="rounded-lg bg-[#0A192F] px-4 py-2 text-xs font-semibold text-white">Create Shipment</button>
+              <ActionButton type="submit" variant="primary" loading={submittingShipment} loadingLabel="Saving..." className="rounded-lg px-4 py-2 text-xs">
+                Create Shipment
+              </ActionButton>
             </div>
           </form>
         </div>
