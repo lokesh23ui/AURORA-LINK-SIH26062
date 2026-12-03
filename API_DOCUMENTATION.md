@@ -5,6 +5,7 @@ All API endpoints are served under `/api/*` by `netlify/functions/api.mts`. Auth
 ## Public Endpoints
 - `GET /api/health` — Database connectivity & API readiness check.
 - `POST /api/auth/login` — Body: `{ identifier, password }`. Returns `{ token, user }`.
+- `GET /api/public/track/:trackingToken` — Unauthenticated public QR package tracking endpoint. Strips primary keys (`id`), operator usernames, internal notes, and private damage evidence photos.
 
 ## Authenticated Session & Bootstrap
 - `GET /api/auth/me` — Verify token and return current `AuthUser`.
@@ -13,7 +14,7 @@ All API endpoints are served under `/api/*` by `netlify/functions/api.mts`. Auth
 
 ## Operational Modules
 - **Expeditions:** `GET /api/expeditions`, `POST /api/expeditions`, `PATCH /api/expeditions/:id`
-- **Cargo:** `GET /api/cargo`, `GET /api/cargo/lookup/:code`, `POST /api/cargo`, `PATCH /api/cargo/:id`
+- **Cargo & Traceability:** `GET /api/cargo`, `GET /api/cargo/lookup/:code`, `GET /api/cargo/track/:tokenOrCode`, `POST /api/cargo`, `PATCH /api/cargo/:id`, `POST /api/cargo/:id/checkpoint`, `POST /api/cargo/:id/damage`, `POST /api/cargo/:id/damage/:reportId/resolve`
 - **Assets & Maintenance:** `GET/POST/PATCH /api/assets`, `GET/POST/PATCH /api/maintenance`
 - **Inventory & Resupply:** `GET/POST /api/inventory`, `PATCH /api/inventory/:id`, `GET /api/inventory/transactions`, `GET/POST/PATCH /api/resupply`
 - **Personnel & Movements:** `GET/POST/PATCH /api/personnel`, `GET/POST/PATCH /api/movements`

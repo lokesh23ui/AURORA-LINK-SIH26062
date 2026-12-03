@@ -27,9 +27,12 @@ export function CargoTrackMap({ points, heightClass = "h-72" }: CargoTrackMapPro
   const elRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
 
+  const pointsKey = JSON.stringify(points);
+
   useEffect(() => {
     if (!elRef.current) return;
     if (mapRef.current) {
+      mapRef.current.stop();
       mapRef.current.remove();
       mapRef.current = null;
     }
@@ -43,6 +46,9 @@ export function CargoTrackMap({ points, heightClass = "h-72" }: CargoTrackMapPro
       zoom: 2,
       minZoom: 1,
       worldCopyJump: true,
+      zoomAnimation: false,
+      fadeAnimation: false,
+      markerZoomAnimation: false,
     });
     mapRef.current = map;
 
@@ -58,7 +64,7 @@ export function CargoTrackMap({ points, heightClass = "h-72" }: CargoTrackMapPro
         weight: 3,
         dashArray: "6 6",
       }).addTo(map);
-      map.fitBounds(L.latLngBounds(latlngs), { padding: [32, 32], maxZoom: 5 });
+      map.fitBounds(L.latLngBounds(latlngs), { padding: [32, 32], maxZoom: 5, animate: false });
     }
 
     validPoints.forEach((pt) => {
@@ -79,10 +85,11 @@ export function CargoTrackMap({ points, heightClass = "h-72" }: CargoTrackMapPro
     });
 
     return () => {
+      map.stop();
       map.remove();
       mapRef.current = null;
     };
-  }, [points]);
+  }, [pointsKey]);
 
   return (
     <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-100">

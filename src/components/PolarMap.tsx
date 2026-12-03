@@ -23,6 +23,7 @@ export function PolarMap({
   useEffect(() => {
     if (!mapElRef.current) return;
     if (mapRef.current) {
+      mapRef.current.stop();
       mapRef.current.remove();
       mapRef.current = null;
     }
@@ -32,6 +33,9 @@ export function PolarMap({
       zoom: 2,
       minZoom: 1,
       worldCopyJump: true,
+      zoomAnimation: false,
+      fadeAnimation: false,
+      markerZoomAnimation: false,
     });
     mapRef.current = map;
 
@@ -125,6 +129,7 @@ export function PolarMap({
       });
 
     return () => {
+      map.stop();
       map.remove();
       mapRef.current = null;
     };
