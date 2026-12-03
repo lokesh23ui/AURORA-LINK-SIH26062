@@ -29,6 +29,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       if (cached && active) {
         setUser(cached.user);
+        setLoading(false);
       }
 
       if (navigator.onLine && (token || cached?.token)) {

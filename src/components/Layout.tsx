@@ -122,7 +122,7 @@ export function Layout() {
 
       {/* Deep Navy Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-68 flex-col bg-[#071324] text-slate-100 transition-transform duration-200 lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 flex w-68 flex-col bg-[#071324] text-slate-100 transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${
           sidebarOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
@@ -381,7 +381,7 @@ export function Layout() {
 
         {/* Toast Notification */}
         {toast && (
-          <div className="fixed right-4 bottom-4 z-50 max-w-sm rounded-xl border border-slate-200 bg-[#0A192F] px-4 py-3 text-sm text-white shadow-2xl">
+          <div className="fixed top-16 right-4 z-50 max-w-sm rounded-xl border border-slate-200 bg-[#0A192F] px-4 py-3 text-sm text-white shadow-2xl">
             <div className="flex items-center gap-2">
               <span
                 className={`h-2.5 w-2.5 rounded-full ${

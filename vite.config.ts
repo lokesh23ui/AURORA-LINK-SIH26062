@@ -76,5 +76,16 @@ export default defineConfig({
   build: {
     outDir: "dist",
     sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          vendor: ["react", "react-dom", "react-router-dom"],
+          charts: ["recharts"],
+          maps: ["leaflet"],
+          pdf: ["jspdf", "jspdf-autotable"],
+          qr: ["qrcode", "html5-qrcode"],
+        },
+      },
+    },
   },
 });
